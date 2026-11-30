@@ -43,6 +43,8 @@ const fs=require("node:fs");if(process.argv.includes("init"))fs.mkdirSync(proces
 const fs=require('node:fs'),path=require('node:path');
 const args=process.argv.slice(2);
 if(args[0]!=='exec'||args[1]!=='skills'||args[2]!=='add')throw new Error('Unpinned installer');
+if(process.env.CI!=='true')throw new Error('Noninteractive CI context was lost');
+if(process.env.GITHUB_TOKEN||process.env.OPENROUTER_API_KEY)throw new Error('Credential reached skill installer');
 for(const name of args.slice(args.indexOf('--skill')+1,args.indexOf('--copy'))){const target=path.join('.agents/skills',name);fs.mkdirSync(target,{recursive:true});fs.writeFileSync(path.join(target,'SKILL.md'),name);}
 `,
     { mode: 0o755 },
@@ -53,7 +55,13 @@ for(const name of args.slice(args.indexOf('--skill')+1,args.indexOf('--copy'))){
     {
       cwd: directory,
       encoding: "utf8",
-      env: { ...process.env, PATH: join(directory, "bin") },
+      env: {
+        ...process.env,
+        PATH: join(directory, "bin"),
+        CI: "true",
+        GITHUB_TOKEN: "fixture-secret",
+        OPENROUTER_API_KEY: "fixture-secret",
+      },
     },
   );
   assert.equal(result.status, 0, result.stderr);
