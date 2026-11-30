@@ -104,7 +104,12 @@ export function buildRelationshipCatalog(context) {
       file.status !== "context" &&
       (file.status === "removed" || file.content !== file.baseContent) &&
       (/(?:^|\/)(?:schema|drizzle)(?:\/|\.)/.test(file.filename) ||
-        /drizzle-orm\/pg-core/.test(file.content))
+        [file.content, file.baseContent].some(
+          (source) =>
+            typeof source === "string" &&
+            /drizzle-orm\/pg-core/.test(source) &&
+            /\b(?:pgTable|pgTableCreator|pgSchema)\b/.test(source),
+        ))
     )
       catalog.schemaIncomplete.push(
         `${file.filename}: changed schema source could not be parsed completely.`,

@@ -27,6 +27,7 @@ function run(command, args, cwd) {
       PATH: process.env.PATH,
       HOME: process.env.HOME,
       TMPDIR: process.env.TMPDIR,
+      CI: process.env.CI,
     },
   });
 }

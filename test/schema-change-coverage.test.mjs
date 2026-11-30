@@ -295,3 +295,39 @@ test("rejected changed schema source cannot hide behind an unchanged neighboring
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("oversized query helpers do not invalidate complete changed schema evidence", () => {
+  const c = context();
+  c.files.push({
+    filename: "packages/services/src/db/catalog/index.ts",
+    content: `import { alias } from 'drizzle-orm/pg-core';
+${" ".repeat(524288)}
+export const names = alias(periods, 'names');`,
+    baseContent: "export const names = [];",
+    status: "modified",
+  });
+  const catalog = buildRelationshipCatalog(c);
+  assert.deepEqual(catalog.schemaIncomplete, []);
+  assert.ok(catalog.schemaChanges.some((change) => change.name === "periods"));
+  assert.ok(
+    catalog.omissions.some((omission) =>
+      omission.includes("relationship source exceeds 512 KiB"),
+    ),
+  );
+});
+
+test("rejected table declarations outside schema paths remain incomplete, including removed factories", () => {
+  for (const [content, baseContent] of [
+    [" ".repeat(524288) + base, ""],
+    ["@sealed class Marker {}" + base, ""],
+    [" ".repeat(524288) + "export const names = [];", base],
+  ]) {
+    const catalog = buildRelationshipCatalog({
+      identity,
+      files: [
+        { filename: "models.ts", content, baseContent, status: "modified" },
+      ],
+    });
+    assert.equal(catalog.schemaIncomplete.length, 1);
+  }
+});
