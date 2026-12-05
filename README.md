@@ -13,8 +13,17 @@ Third-party GitHub Actions must be pinned to full commit SHAs, and downloaded co
 
 See [SECURITY.md](SECURITY.md) for the trust boundary and vulnerability reporting process.
 
-Use Node 22 and pnpm 11.27.1. Run `pnpm install --frozen-lockfile`,
-`pnpm security:audit`, `pnpm test`, `pnpm typecheck`, and `pnpm fixture`.
+pnpm runs this repo on Node 24.21.0, the same version as the other Pocket Trash
+repos, whatever Node is active in your shell. `devEngines.runtime` in
+`package.json` pins it: `pnpm install` downloads that Node (its integrity hashes
+are in `pnpm-lock.yaml`), and `pnpm run` and `pnpm exec` use it. `.nvmrc` and
+every workflow's `setup-node` use the same version, and a test fails when they
+differ. To change Node, update `devEngines.runtime.version`, the `engines`
+range, `.nvmrc`, and every `node-version` in `.github/workflows` together.
+
+Use Node 24.21.0 or newer within Node 24 and pnpm 11.27.1. Run
+`pnpm install --frozen-lockfile`, `pnpm security:audit`, `pnpm test`,
+`pnpm typecheck`, and `pnpm fixture`.
 External releases must be at least seven days old, including frozen lockfile
 installs; only the three named Pocket Trash packages are exempt. The audit
 blocks high/critical findings and malformed, unavailable, or timed-out reports.
