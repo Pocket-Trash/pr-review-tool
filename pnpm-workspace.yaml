@@ -7,3 +7,10 @@ minimumReleaseAgeExclude:
   - "@pocket-trash/skills"
 allowBuilds:
   opencode-ai: true
+overrides:
+  # ENG-713: skills@1.7.2 depends on tar 7, which has unpatched advisories.
+  "tar@7": "8.0.2"
+  # ENG-713: jsdom resolves ws below the 8.23.0 fix.
+  "ws@8": "8.23.1"
+  # ENG-713: mermaid resolves dompurify below the 3.5.0 fix.
+  "dompurify@3": "3.5.0"
