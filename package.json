@@ -20,7 +20,14 @@
     "security:audit": "node scripts/security-audit.mjs"
   },
   "engines": {
-    "node": ">=22 <23"
+    "node": ">=24.21.0 <25"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "24.21.0",
+      "onFail": "download"
+    }
   },
   "dependencies": {
     "@babel/parser": "7.29.9",
@@ -29,8 +36,8 @@
   },
   "packageManager": "pnpm@11.27.1",
   "devDependencies": {
+    "opencode-ai": "1.19.3",
     "prettier": "3.6.2",
-    "skills": "1.7.2",
-    "opencode-ai": "1.19.3"
+    "skills": "1.7.2"
   }
 }
