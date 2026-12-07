@@ -34,7 +34,7 @@
     "jsdom": "26.1.0",
     "mermaid": "12.2.0"
   },
-  "packageManager": "pnpm@11.27.1",
+  "packageManager": "pnpm@12.25.1",
   "devDependencies": {
     "opencode-ai": "1.19.3",
     "prettier": "3.6.2",

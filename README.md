@@ -21,7 +21,7 @@ every workflow's `setup-node` use the same version, and a test fails when they
 differ. To change Node, update `devEngines.runtime.version`, the `engines`
 range, `.nvmrc`, and every `node-version` in `.github/workflows` together.
 
-Use Node 24.21.0 or newer within Node 24 and pnpm 11.27.1. Run
+Use Node 24.21.0 or newer within Node 24 and pnpm 12.25.1. Run
 `pnpm install --frozen-lockfile`, `pnpm security:audit`, `pnpm test`,
 `pnpm typecheck`, and `pnpm fixture`.
 External releases must be at least seven days old, including frozen lockfile
