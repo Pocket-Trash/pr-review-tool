@@ -173,13 +173,18 @@ test("authentication and secret failures cannot expose response bodies or fall b
         return {
           ok: false,
           status: 403,
-          json: async () => ({ secretValue: "must-not-leak" }),
+          json: async () => ({
+            secretValue: "must-not-leak",
+            message: "must-not-leak",
+          }),
         };
       return h.fetch(...args);
     };
     await assert.rejects(
       fetchInfisicalCredential("analysis", env, fetch, h.mask),
-      /HTTP 403/,
+      (error) =>
+        /HTTP 403/.test(error.message) &&
+        (failureAt === 2 || !error.message.includes("must-not-leak")),
     );
     assert.equal(calls, failureAt);
   }
