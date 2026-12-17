@@ -67,8 +67,12 @@ const manualFetch =
         JSON.stringify({
           state,
           draft,
-          base: { sha: "current-base" },
-          head: { sha: "current-head", repo: { fork: false } },
+          user: { login: "maintainer" },
+          base: { sha: "current-base", ref: "main" },
+          head: {
+            sha: "current-head",
+            repo: { full_name: "Pocket-Trash/example", fork: false },
+          },
         }),
       );
     if (url.endsWith("/collaborators/maintainer/permission"))

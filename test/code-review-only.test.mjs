@@ -392,6 +392,7 @@ syncBuiltinESMExports();
         globalThis.fetch = async (url) => {
           let body;
           if (url.includes('/contents/.github%2Fpr-review.json')) body = { encoding: 'base64', content: Buffer.from(${JSON.stringify(JSON.stringify(config))}).toString('base64') };
+          else if (url.endsWith('/collaborators/maintainer/permission')) body = { permission: 'write' };
           else if (url.includes('/pulls/42')) body = { base: { sha: 'base-sha' }, head: { sha: 'head-sha' } };
           else if (url.includes('/compare/')) body = { files: [{ filename: ${JSON.stringify(filename)}, status: 'modified', additions: 1, deletions: 0, patch: '+documentation' }] };
           else if (url.endsWith('/contents/README.md?ref=head-sha')) body = { encoding: 'base64', size: 12, content: Buffer.from('documentation').toString('base64') };

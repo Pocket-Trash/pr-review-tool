@@ -164,6 +164,46 @@ export async function matchesVisualRerun(
   );
 }
 
+// Reviews spend the owner's credentials, so only same-repo PRs to main from writers qualify.
+async function internalReview(identity, pull, triggers, token, fetch) {
+  if (pull.head?.repo?.full_name !== identity.repository)
+    return {
+      shouldRun: false,
+      reason: "not eligible: the branch is in a fork",
+    };
+  if (pull.base?.ref !== "main")
+    return {
+      shouldRun: false,
+      reason: "not eligible: the PR does not target main",
+    };
+  if (!token) throw new TypeError("GITHUB_TOKEN is required");
+  const author = required(pull.user?.login, "pull_request.user.login");
+  const logins = [...new Set([author, ...triggers])];
+  const permissions = await Promise.all(
+    logins.map((login) =>
+      githubJson(
+        `/repos/${identity.repository}/collaborators/${encodeURIComponent(login)}/permission`,
+        token,
+        fetch,
+      ),
+    ),
+  );
+  const denied = logins.filter(
+    (_, index) => !manualPermissions.has(permissions[index].permission),
+  );
+  if (denied.includes(author))
+    return {
+      shouldRun: false,
+      reason: "not eligible: the PR author lacks write access",
+    };
+  if (denied.length)
+    return {
+      shouldRun: false,
+      reason: "not eligible: the trigger lacks write access",
+    };
+  return identity;
+}
+
 export async function resolveReviewEvent(
   event,
   token,
@@ -177,6 +217,14 @@ export async function resolveReviewEvent(
     comment?.body?.includes(visualAdmissionStamp(event, runId, runAttempt));
   if (event?.pull_request) {
     const identity = resolveAutomaticEvent(event, task);
+    if (identity.shouldRun && task === "review")
+      return internalReview(
+        identity,
+        event.pull_request,
+        [required(event.sender?.login, "sender.login")],
+        token,
+        fetch,
+      );
     if (!identity.shouldRun || task !== "visuals") return identity;
     if (!token) throw new TypeError("GITHUB_TOKEN is required");
     const existing = findOwnedMarkerComment(
@@ -269,7 +317,7 @@ export async function resolveReviewEvent(
       };
   }
 
-  return {
+  const identity = {
     shouldRun: true,
     repository,
     pullNumber,
@@ -277,5 +325,9 @@ export async function resolveReviewEvent(
     headSha: required(pull.head?.sha, "pull_request.head.sha"),
     fork: required(pull.head?.repo?.fork, "pull_request.head.repo.fork"),
   };
+  // The commenter's write access is already checked above.
+  return task === "review"
+    ? internalReview(identity, pull, [], token, fetch)
+    : identity;
 }
 import { validateTask } from "./review.mjs";
