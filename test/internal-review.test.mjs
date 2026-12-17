@@ -17,6 +17,9 @@ const github =
   async (url) => {
     if (url.endsWith("/pulls/42")) return new Response(JSON.stringify(pull));
     const login = url.match(/\/collaborators\/([^/]+)\/permission$/)?.[1];
+    // GitHub answers "is not a user" for App bot logins.
+    if (login?.endsWith("%5Bbot%5D"))
+      return new Response("{}", { status: 404 });
     if (login)
       return new Response(
         JSON.stringify({ permission: permissions[login] ?? "write" }),
@@ -102,3 +105,36 @@ test("visual events keep their own rules for forks and other branches", async ()
   assert.equal(result.shouldRun, true);
   assert.equal(result.fork, true);
 });
+
+const bot = { login: "github-actions[bot]", type: "Bot" };
+
+for (const [name, build] of Object.entries(events))
+  test(`${name}: a bot-authored PR is not eligible`, async () => {
+    const pull = internalPull();
+    pull.user = bot;
+    const result = await resolveReviewEvent(
+      build(pull),
+      "token",
+      github(pull),
+      "review",
+    );
+    assert.deepEqual(result, {
+      shouldRun: false,
+      reason: "not eligible: the PR author is a bot",
+    });
+  });
+
+for (const name of ["new PR", "push"])
+  test(`${name}: a push by a bot is not eligible`, async () => {
+    const pull = internalPull();
+    const result = await resolveReviewEvent(
+      { ...events[name](pull), sender: bot },
+      "token",
+      github(pull),
+      "review",
+    );
+    assert.deepEqual(result, {
+      shouldRun: false,
+      reason: "not eligible: the trigger is a bot",
+    });
+  });

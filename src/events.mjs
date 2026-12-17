@@ -176,9 +176,19 @@ async function internalReview(identity, pull, triggers, token, fetch) {
       shouldRun: false,
       reason: "not eligible: the PR does not target main",
     };
+  // App bots have no collaborator permission to look up.
+  if (pull.user?.type === "Bot")
+    return { shouldRun: false, reason: "not eligible: the PR author is a bot" };
+  if (triggers.some((user) => user?.type === "Bot"))
+    return { shouldRun: false, reason: "not eligible: the trigger is a bot" };
   if (!token) throw new TypeError("GITHUB_TOKEN is required");
   const author = required(pull.user?.login, "pull_request.user.login");
-  const logins = [...new Set([author, ...triggers])];
+  const logins = [
+    ...new Set([
+      author,
+      ...triggers.map((user) => required(user?.login, "sender.login")),
+    ]),
+  ];
   const permissions = await Promise.all(
     logins.map((login) =>
       githubJson(
@@ -221,7 +231,7 @@ export async function resolveReviewEvent(
       return internalReview(
         identity,
         event.pull_request,
-        [required(event.sender?.login, "sender.login")],
+        [event.sender],
         token,
         fetch,
       );
