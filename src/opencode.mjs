@@ -188,11 +188,12 @@ export function executeFile(command, args, options) {
   });
 }
 
-const projectInstructionNames = new Set([
+export const projectInstructionNames = new Set([
   ".agents",
   ".claude",
   ".opencode",
   "agents.md",
+  "claude.local.md",
   "claude.md",
   "gemini.md",
   "opencode.json",

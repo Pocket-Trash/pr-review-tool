@@ -12,7 +12,7 @@ export function artifactByteLimit(env = process.env) {
   return limit;
 }
 
-async function githubJson(path, token, fetch) {
+export async function githubJson(path, token, fetch) {
   const response = await fetch(`${API}${path}`, {
     headers: {
       accept: "application/vnd.github+json",
