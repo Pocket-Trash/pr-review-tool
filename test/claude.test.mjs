@@ -113,6 +113,7 @@ test("Claude reads only the review folder: hooks, symlinks, /proc, searches outs
     assert.equal(args.includes(flag), false);
   assert.deepEqual(home, []);
   assert.deepEqual(Object.keys(env).sort(), [
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
     "CLAUDE_CODE_OAUTH_TOKEN",
     "DISABLE_AUTOUPDATER",
     "HOME",

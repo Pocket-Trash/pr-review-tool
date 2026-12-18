@@ -71,6 +71,7 @@ export async function runClaudeReview({
             TMPDIR: process.env.TMPDIR,
             NO_COLOR: "1",
             DISABLE_AUTOUPDATER: "1",
+            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
             CLAUDE_CODE_OAUTH_TOKEN: token,
           },
           timeout: timeoutMs,
