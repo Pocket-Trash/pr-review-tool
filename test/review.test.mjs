@@ -125,3 +125,41 @@ test("owner-approved Phase 1 route is exact and cannot fail over", async () => {
     /must be claude for reviews/,
   );
 });
+
+test("code review findings use P0, P1 and P2, and may have no line", async () => {
+  const { validateCodeReview } = await import("../src/review.mjs");
+  const finding = {
+    severity: "P1",
+    title: "Lost update",
+    file: "src/queue.ts",
+    line: 12,
+    evidence: "Two writers read then write the same row.",
+    impact: "One write is lost.",
+    recommendation: "Use a conditional update.",
+  };
+  const review = (findings) => ({
+    overview: "Queue change.",
+    findings,
+    changedAreas: [],
+    coverageGaps: [],
+  });
+  const { line, ...lineless } = finding;
+  for (const findings of [
+    [finding],
+    [{ ...finding, severity: "P0" }],
+    [{ ...lineless, severity: "P2" }],
+  ])
+    assert.deepEqual(validateCodeReview(review(findings)).findings, findings);
+  for (const bad of [
+    { ...finding, severity: "high" },
+    { ...finding, line: 0 },
+    { ...finding, line: null },
+  ])
+    assert.throws(() => validateCodeReview(review([bad])), /findings\[0\]/);
+  const markdown = renderReview(
+    { ...(await json("config.valid.json")), task: "review" },
+    review([{ ...lineless, severity: "P2" }]),
+    await json("run.valid.json"),
+  );
+  assert.match(markdown, /### P2: Lost update\n\n\*\*src\/queue\.ts\*\* — /);
+});

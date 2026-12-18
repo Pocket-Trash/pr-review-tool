@@ -7,6 +7,12 @@ pnpm test
 pnpm fixture
 ```
 
+## Review prompt
+
+Code reviews use `prompts/review.md`, adapted by hand from [Pullfrog](https://github.com/pullfrog/pullfrog)'s MIT-licensed review prompt. The file keeps Pullfrog's license notice and the Pullfrog commit it came from.
+
+Run `pnpm prompt:sync` every quarter, or when reviews disappoint. It prints what Pullfrog changed in its review prompts since that commit and changes no files. Port the useful parts by hand in a normal PR, then update the file's `Source commit`. Set `GITHUB_TOKEN` if GitHub rate-limits the request.
+
 ## Dependency policy
 
 Third-party GitHub Actions must be pinned to full commit SHAs, and downloaded command-line tools must use exact versions. Pull-request content is untrusted data: the reusable reviewer must never execute it, load configuration from it, or expose credentials to it.

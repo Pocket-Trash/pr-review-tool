@@ -305,7 +305,7 @@ try {
     const result = await runClaudeReview({
       token: process.env.CLAUDE_CODE_OAUTH_TOKEN,
       model: context.config.model,
-      prompt,
+      prompt: context.config.prompt,
       workspace,
     });
     addUsage(result.usage);

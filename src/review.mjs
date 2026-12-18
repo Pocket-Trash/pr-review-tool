@@ -215,7 +215,27 @@ export function validateCodeReview(input) {
     "changedAreas",
     "coverageGaps",
   ]);
-  validateReview({ ...review, diagrams: [] });
+  validateReview({ ...review, findings: [], diagrams: [] });
+  if (!Array.isArray(review.findings)) fail("review.findings", "an array");
+  for (const [index, value] of review.findings.entries()) {
+    const path = `review.findings[${index}]`;
+    const finding = object(value, path);
+    exactKeys(finding, path, [
+      "severity",
+      "title",
+      "file",
+      "line",
+      "evidence",
+      "impact",
+      "recommendation",
+    ]);
+    if (!["P0", "P1", "P2"].includes(finding.severity))
+      fail(`${path}.severity`, "P0, P1 or P2");
+    for (const key of ["title", "file", "evidence", "impact", "recommendation"])
+      string(finding[key], `${path}.${key}`);
+    // A finding about something missing has no line to point at.
+    if ("line" in finding) integer(finding.line, `${path}.line`, 1);
+  }
   return review;
 }
 
@@ -279,7 +299,7 @@ export function renderReview(
       ? review.findings
           .map(
             (finding) =>
-              `### ${finding.severity.toUpperCase()}: ${finding.title}\n\n**${finding.file}:${finding.line}** — ${finding.evidence}\n\nImpact: ${finding.impact}\n\nSmallest fix: ${finding.recommendation}`,
+              `### ${finding.severity.toUpperCase()}: ${finding.title}\n\n**${finding.file}${finding.line ? `:${finding.line}` : ""}** — ${finding.evidence}\n\nImpact: ${finding.impact}\n\nSmallest fix: ${finding.recommendation}`,
           )
           .join("\n\n")
       : "No findings found in the supplied diff.";
