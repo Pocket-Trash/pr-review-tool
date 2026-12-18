@@ -8,16 +8,18 @@ const source = (
   await readFile(new URL("../prompts/review.md", import.meta.url), "utf8")
 ).match(/Source commit: ([0-9a-f]{40})/)[1];
 
+const head = "f".repeat(40);
 const compare = (files) => async (url) => {
+  if (url.endsWith("/commits/main"))
+    return new Response(JSON.stringify({ sha: head }));
   assert.equal(
     url,
-    `https://api.github.com/repos/pullfrog/pullfrog/compare/${source}...main`,
+    `https://api.github.com/repos/pullfrog/pullfrog/compare/${source}...${head}`,
   );
   return new Response(
     JSON.stringify({
       html_url: "https://github.com/pullfrog/pullfrog/compare/x...y",
       total_commits: 3,
-      commits: [{ sha: "f".repeat(40) }],
       files,
     }),
   );
@@ -35,7 +37,8 @@ test("prompt sync prints the upstream diff of Pullfrog's review prompts only", a
       { filename: "agents/codex.ts", status: "modified", patch: "+unrelated" },
     ]),
   );
-  assert.match(output, new RegExp(`${source.slice(0, 7)}\\.\\.\\.fffffff`));
+  assert.match(output, new RegExp(`${source}\\.\\.\\.${head}`));
+  assert.match(output, new RegExp(`set its Source commit to ${head}`));
   assert.match(
     output,
     /## modes\.ts \(modified\)\n\n```diff\n@@ -1 \+1 @@\n-old\n\+new\n```/,
@@ -45,6 +48,34 @@ test("prompt sync prints the upstream diff of Pullfrog's review prompts only", a
     /## agents\/reviewer\.ts \(modified\)\n\nThe diff is too large to show here: https:\/\/github\.com\/pullfrog\/pullfrog\/compare\/x\.\.\.y/,
   );
   assert.doesNotMatch(output, /unrelated|codex\.ts/);
+});
+
+test("prompt sync follows a renamed prompt file", async () => {
+  const output = await promptSync(
+    compare([
+      {
+        filename: "src/modes.ts",
+        previous_filename: "modes.ts",
+        status: "renamed",
+        patch: "+moved",
+      },
+    ]),
+  );
+  assert.match(
+    output,
+    /## src\/modes\.ts \(renamed from modes\.ts\)\n\n```diff\n\+moved/,
+  );
+});
+
+test("prompt sync does not claim no changes when GitHub cut the file list short", async () => {
+  const files = Array.from({ length: 300 }, (_, index) => ({
+    filename: `other/${index}.ts`,
+    status: "modified",
+  }));
+  const output = await promptSync(compare(files));
+  assert.doesNotMatch(output, /No changes/);
+  assert.match(output, /GitHub listed only the first 300 changed files/);
+  assert.match(output, /compare\/x\.\.\.y/);
 });
 
 test("prompt sync says so when the review prompts did not change", async () => {
@@ -58,7 +89,7 @@ test("pnpm prompt:sync changes no files", async () => {
   const before = await readFile(
     new URL("../prompts/review.md", import.meta.url),
   );
-  const bootstrap = `globalThis.fetch = async () => new Response(JSON.stringify({ html_url: "u", total_commits: 1, commits: [{ sha: "${"a".repeat(40)}" }], files: [{ filename: "modes.ts", status: "modified", patch: "+new" }] }));`;
+  const bootstrap = `globalThis.fetch = async (url) => new Response(JSON.stringify(url.endsWith("/commits/main") ? { sha: "${"a".repeat(40)}" } : { html_url: "u", total_commits: 1, files: [{ filename: "modes.ts", status: "modified", patch: "+new" }] }));`;
   const run = spawnSync(
     process.execPath,
     [
