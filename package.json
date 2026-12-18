@@ -14,6 +14,7 @@
     "fixture": "node src/fixture.mjs test/fixtures/config.valid.json test/fixtures/review.valid.json test/fixtures/run.valid.json",
     "format:check": "prettier --check .",
     "review:local": "node src/local-review.mjs",
+    "review:trial": "node scripts/trial-review.mjs",
     "prompt:sync": "node scripts/prompt-sync.mjs",
     "skills:install": "node scripts/install-skills.mjs",
     "test": "node --test",

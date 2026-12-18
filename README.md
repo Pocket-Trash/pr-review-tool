@@ -15,6 +15,10 @@ Claude reviews read the whole repository at the PR's head commit from one archiv
 
 Run `pnpm prompt:sync` every quarter, or when reviews disappoint. It prints what Pullfrog changed in its review prompts since that commit and changes no files. Port the useful parts by hand in a normal PR, then update the file's `Source commit`. Set `GITHUB_TOKEN` if GitHub rate-limits the request.
 
+## Trial runs
+
+`pnpm review:trial <config.json> <owner/repo> <pr-number> <out-dir>` runs CI's review entry point on one PR on your machine and posts nothing. The config comes from the local file instead of the base branch. Set `GITHUB_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`. Each PR's `review.md`, `summary.json` and `stderr.log` go in `<out-dir>`; keep that folder out of Git, because reviews can quote repository content.
+
 ## Dependency policy
 
 Third-party GitHub Actions must be pinned to full commit SHAs, and downloaded command-line tools must use exact versions. Pull-request content is untrusted data: the reusable reviewer must never execute it, load configuration from it, or expose credentials to it.
