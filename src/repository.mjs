@@ -12,12 +12,19 @@ const octal = (field) =>
     8,
   );
 
-// Pax records look like "<length> <key>=<value>\n".
+// Pax records are "<length> <key>=<value>\n", read by length so values may hold newlines.
 function paxPath(body) {
-  for (const record of body.toString("utf8").split("\n")) {
-    const match = record.match(/^\d+ path=(.*)$/s);
-    if (match) return match[1];
+  let path;
+  for (let at = 0; at < body.length; ) {
+    const space = body.indexOf(0x20, at);
+    const length = Number(body.subarray(at, space).toString("latin1"));
+    if (space < 0 || !Number.isInteger(length) || length <= space - at + 1)
+      throw new Error("malformed pax header in repository archive");
+    const record = body.subarray(space + 1, at + length - 1).toString("utf8");
+    if (record.startsWith("path=")) path = record.slice(5);
+    at += length;
   }
+  return path;
 }
 
 // Writes the repository at the PR head into destination: regular files only,

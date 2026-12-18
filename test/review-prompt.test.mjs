@@ -21,6 +21,8 @@ test("the prompt puts our safety rules first, then the repository's, then Pullfr
   assert.match(prompt, /An unsafe database migration is at least P1/);
   assert.match(prompt, /`severity` is `P0`, `P1` or `P2`/);
   assert.match(prompt, /Leave `line` out/);
+  assert.match(prompt, /use the path without `repo\/`/);
+  assert.match(prompt, /`repositoryOmissions`/);
   assert.match(
     prompt,
     /`repo\/` holds the whole repository at the PR's head commit/,

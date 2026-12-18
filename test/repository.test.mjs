@@ -220,3 +220,37 @@ test("a missing trusted rule names its path", async () => {
     /trusted rule docs\/missing\.md could not be read: GitHub API request failed: 404/,
   );
 });
+
+test("reads pax paths by their length, so a newline can't cut a name short", async () => {
+  const destination = await mkdtemp(join(tmpdir(), "repository-test-out-"));
+  try {
+    const name = `root/src/auth.ts\n${"x".repeat(100)}`;
+    const record = (text) => {
+      let length = Buffer.byteLength(text) + 3;
+      while (`${length} ${text}\n`.length !== length) length += 1;
+      return `${length} ${text}\n`;
+    };
+    await downloadRepository(
+      identity,
+      "token",
+      destination,
+      serve(
+        tarball(
+          tarEntry("root/src/auth.ts", "real"),
+          tarEntry("pax", record(`path=${name}`), "x"),
+          tarEntry("root/placeholder", "planted"),
+        ),
+      ).fetch,
+    );
+    assert.equal(
+      await readFile(join(destination, "src/auth.ts"), "utf8"),
+      "real",
+    );
+    assert.equal(
+      await readFile(join(destination, name.slice("root/".length)), "utf8"),
+      "planted",
+    );
+  } finally {
+    await rm(destination, { recursive: true, force: true });
+  }
+});
