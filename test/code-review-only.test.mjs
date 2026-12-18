@@ -358,35 +358,36 @@ test("enabled review analysis is independent of visual eligibility and skips who
       eventPath,
       JSON.stringify(await fixture("events/pull-request-opened.json")),
     );
-    const stdout = [
-      {
-        type: "step_finish",
-        part: { tokens: { input: 30, output: 10 }, cost: 0.001 },
-      },
-      {
-        type: "text",
-        part: {
-          text: JSON.stringify({
-            ...review,
-            overview: "Documentation wording changed.",
-          }),
-        },
-      },
-    ]
-      .map((event) => JSON.stringify(event))
-      .join("\n");
+    const claudeResult = JSON.stringify({
+      type: "result",
+      is_error: false,
+      result: JSON.stringify({
+        ...review,
+        overview: "Documentation wording changed.",
+      }),
+      usage: { input_tokens: 30, output_tokens: 10 },
+      total_cost_usd: 0.001,
+      num_turns: 1,
+    });
     await writeFile(
-      join(directory, "opencode"),
-      `#!/usr/bin/env node\nif(process.argv.at(-1).includes('Conditional visuals requested')) throw new Error('review invoked visuals');\nprocess.stdout.write(${JSON.stringify(stdout)});\n`,
+      join(directory, "claude"),
+      `#!/usr/bin/env node\nif(process.argv.at(-1).includes('Conditional visuals requested')) throw new Error('review invoked visuals');\nif(!process.argv.includes('--restricted')) throw new Error('unrestricted');\nprocess.stdout.write(${JSON.stringify(claudeResult)});\n`,
       { mode: 0o755 },
     );
-    for (const excluded of [false, true]) {
+    for (const mode of ["reviewed", "excluded", "limited"]) {
+      const excluded = mode === "excluded";
+      if (mode === "limited")
+        await writeFile(
+          join(directory, "claude"),
+          `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify({ type: "result", is_error: true, api_error_status: 429, result: "API Error: usage limit" }))});\nprocess.exit(1);\n`,
+          { mode: 0o755 },
+        );
       const filename = excluded ? "src/generated/api.ts" : "README.md";
       const bootstrap = `
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 const originalSpawn = childProcess.spawn;
-childProcess.spawn = (command, args, options) => originalSpawn(command.includes('/node_modules/opencode-ai/') ? 'opencode' : command, args, options);
+childProcess.spawn = (command, args, options) => originalSpawn(command.includes('/node_modules/@anthropic-ai/claude-code/') ? 'claude' : command, args, options);
 syncBuiltinESMExports();
 
         globalThis.fetch = async (url) => {
@@ -411,7 +412,7 @@ syncBuiltinESMExports();
         REVIEW_TASK: "review",
         REVIEW_CODE_ENABLED: "true",
         REVIEW_ARTIFACT_LIMIT_BYTES: "524288",
-        ...(excluded ? {} : { CHEAPER_INFERENCE_API_KEY: "fixture-key" }),
+        ...(excluded ? {} : { CLAUDE_CODE_OAUTH_TOKEN: "fixture-token" }),
       };
       const result = spawnSync(
         process.execPath,
@@ -425,11 +426,21 @@ syncBuiltinESMExports();
       assert.equal(result.status, 0, result.stderr);
       const artifact = JSON.parse(await readFile(artifactPath, "utf8"));
       assert.equal(artifact.task, "review");
-      assert.equal(artifact.conclusion, excluded ? "neutral" : "success");
-      assert.equal(artifact.run.usage.modelCalls, excluded ? 0 : 1);
-      assert.equal(artifact.run.usage.estimatedCostUsd, excluded ? 0 : 0.001);
+      assert.equal(
+        artifact.conclusion,
+        mode === "reviewed" ? "success" : "neutral",
+      );
+      assert.equal(artifact.run.usage.modelCalls, mode === "reviewed" ? 1 : 0);
+      assert.equal(
+        artifact.run.usage.estimatedCostUsd,
+        mode === "reviewed" ? 0.001 : 0,
+      );
       if (excluded)
         assert.match(artifact.diagnostics.join("\n"), /inference was skipped/);
+      else if (mode === "limited")
+        assert.deepEqual(artifact.diagnostics, [
+          "Review unavailable: the Claude plan limit was reached. Try again later.",
+        ]);
       else assert.ok(!("diagrams" in artifact.review));
     }
   } finally {

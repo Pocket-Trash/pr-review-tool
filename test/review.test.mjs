@@ -71,12 +71,36 @@ test("renderer records trusted manual skill overrides", async () => {
   assert.match(output, /Skill overrides: tanstack-router: trusted selection/);
 });
 
-test("production routing remains CheaperInference-only before owner decision", async () => {
+test("reviews route only to Claude Code and visuals cannot use it", async () => {
   const config = await json("config.valid.json");
-  assert.equal(validateProductionRoute(config), config);
+  const claude = { ...config, provider: "claude", model: "claude-opus-5-5" };
+  assert.equal(validateProductionRoute(claude), claude);
+  for (const provider of ["cheaperinference", "openrouter"])
+    assert.throws(
+      () => validateProductionRoute({ ...config, provider }),
+      /config\.provider must be claude for reviews/,
+    );
+  const visuals = await json("config.visuals-approved.json");
   assert.throws(
-    () => validateProductionRoute({ ...config, provider: "openrouter" }),
-    /until the production routing decision is recorded/,
+    () => validateProductionRoute({ ...visuals, provider: "claude" }),
+    /config\.provider must be cheaperinference or openrouter for visuals/,
+  );
+});
+
+test("codex is a known provider that config rejects with a clear message", async () => {
+  const config = await json("config.valid.json");
+  assert.throws(
+    () => validateProductionRoute({ ...config, provider: "codex" }),
+    /config\.provider must be claude: Codex reviews are not supported yet/,
+  );
+  const visuals = await json("config.visuals-approved.json");
+  assert.throws(
+    () => validateProductionRoute({ ...visuals, provider: "codex" }),
+    /config\.provider must be cheaperinference or openrouter for visuals/,
+  );
+  assert.throws(
+    () => validateProductionRoute({ ...config, provider: "gpt" }),
+    /config\.provider must be cheaperinference, openrouter or claude/,
   );
 });
 
@@ -92,9 +116,12 @@ test("owner-approved Phase 1 route is exact and cannot fail over", async () => {
       () => validateProductionRoute({ ...config, ...change }),
       /owner-approved Phase 1 route/,
     );
-  for (const change of [{ visualPhase: 2 }, { task: "review" }])
-    assert.throws(
-      () => validateProductionRoute({ ...config, ...change }),
-      /until the production routing decision/,
-    );
+  assert.throws(
+    () => validateProductionRoute({ ...config, visualPhase: 2 }),
+    /until the production routing decision/,
+  );
+  assert.throws(
+    () => validateProductionRoute({ ...config, task: "review" }),
+    /must be claude for reviews/,
+  );
 });

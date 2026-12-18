@@ -6,6 +6,7 @@ minimumReleaseAgeExclude:
   - "@pocket-trash/localizations"
   - "@pocket-trash/skills"
 allowBuilds:
+  "@anthropic-ai/claude-code": true
   opencode-ai: true
 overrides:
   # ENG-713: skills@1.7.2 depends on tar 7, which has unpatched advisories.

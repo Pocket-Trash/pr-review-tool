@@ -16,6 +16,7 @@ import {
   prepareDeclarationBaseEvidence,
   loadRepositoryFile,
 } from "./intake.mjs";
+import { runClaudeReview } from "./claude.mjs";
 import { runRestrictedReview } from "./opencode.mjs";
 import {
   renderReview,
@@ -280,53 +281,70 @@ try {
   const effectiveUsage = { ...baseRun.usage };
   let invocationCount = 0;
   let usageReports = 0;
-  const review = await runRestrictedReview({
-    task: context.config.task,
-    reviewOnly: context.config.task === "review",
-    visualPhase: context.config.visualPhase,
-    apiKey:
-      context.config.provider === "openrouter"
-        ? process.env.OPENROUTER_API_KEY
-        : process.env.CHEAPER_INFERENCE_API_KEY,
-    provider: context.config.provider,
-    model: context.config.model,
-    skills: skillSelection.selected,
-    prompt: `${context.config.prompt}\nRepository evidence and installed package versions override conflicting skill advice.${context.config.task === "review" ? "" : `\n${visualPrompt(requestedVisuals)}`}`,
-    workspace,
-    visualRequirements: requestedVisuals,
-    onSkillsResolved: (skills) => {
-      effectiveSkills = skills;
-    },
-    onEvidence: (report) => {
-      evidenceReport = report;
-    },
-    onVisualValidation: (report) => {
-      visualValidation = report;
-    },
-    onUsage: (usage) => {
-      usageReports += 1;
-      effectiveUsage.inputTokens += usage.inputTokens;
-      for (const field of ["cachedInputTokens", "reasoningTokens"])
-        if (usage[field] !== null)
-          effectiveUsage[field] = (effectiveUsage[field] ?? 0) + usage[field];
-      effectiveUsage.outputTokens += usage.outputTokens;
-      effectiveUsage.modelCalls += usage.modelCalls;
-      effectiveUsage.toolIterations += usage.toolIterations;
-      effectiveUsage.estimatedCostUsd =
-        effectiveUsage.estimatedCostUsd === null ||
-        usage.estimatedCostUsd === null
-          ? null
-          : effectiveUsage.estimatedCostUsd + usage.estimatedCostUsd;
-    },
-    onInvocation: () => {
-      invocationCount += 1;
-    },
-  });
+  const addUsage = (usage) => {
+    usageReports += 1;
+    effectiveUsage.inputTokens += usage.inputTokens;
+    for (const field of ["cachedInputTokens", "reasoningTokens"])
+      if (usage[field] !== null)
+        effectiveUsage[field] = (effectiveUsage[field] ?? 0) + usage[field];
+    effectiveUsage.outputTokens += usage.outputTokens;
+    effectiveUsage.modelCalls += usage.modelCalls;
+    effectiveUsage.toolIterations += usage.toolIterations;
+    effectiveUsage.estimatedCostUsd =
+      effectiveUsage.estimatedCostUsd === null ||
+      usage.estimatedCostUsd === null
+        ? null
+        : effectiveUsage.estimatedCostUsd + usage.estimatedCostUsd;
+  };
+  const prompt = `${context.config.prompt}\nRepository evidence and installed package versions override conflicting skill advice.`;
+  let review;
+  if (context.config.provider === "claude") {
+    // Claude Code runs with an empty home folder, so OpenCode skills are not loaded.
+    effectiveSkills = [];
+    invocationCount = 1;
+    const result = await runClaudeReview({
+      token: process.env.CLAUDE_CODE_OAUTH_TOKEN,
+      model: context.config.model,
+      prompt,
+      workspace,
+    });
+    addUsage(result.usage);
+    review = result.review;
+  } else
+    review = await runRestrictedReview({
+      task: context.config.task,
+      reviewOnly: context.config.task === "review",
+      visualPhase: context.config.visualPhase,
+      apiKey:
+        context.config.provider === "openrouter"
+          ? process.env.OPENROUTER_API_KEY
+          : process.env.CHEAPER_INFERENCE_API_KEY,
+      provider: context.config.provider,
+      model: context.config.model,
+      skills: skillSelection.selected,
+      prompt: `${prompt}${context.config.task === "review" ? "" : `\n${visualPrompt(requestedVisuals)}`}`,
+      workspace,
+      visualRequirements: requestedVisuals,
+      onSkillsResolved: (skills) => {
+        effectiveSkills = skills;
+      },
+      onEvidence: (report) => {
+        evidenceReport = report;
+      },
+      onVisualValidation: (report) => {
+        visualValidation = report;
+      },
+      onUsage: addUsage,
+      onInvocation: () => {
+        invocationCount += 1;
+      },
+    });
   await assertCurrentHead(identity, process.env.GITHUB_TOKEN);
   review.coverageGaps = mergeCoverageGaps(
     review.coverageGaps,
     prepared.omissions,
-    skillSelection.coverageGaps,
+    // Claude Code loads no skills, so skill install notes do not apply.
+    context.config.provider === "claude" ? [] : skillSelection.coverageGaps,
   );
   if (usageReports < invocationCount) effectiveUsage.estimatedCostUsd = null;
   if (effectiveUsage.estimatedCostUsd === null)
@@ -375,24 +393,44 @@ try {
   if (process.env.GITHUB_OUTPUT)
     await appendFile(process.env.GITHUB_OUTPUT, "reviewed=true\n");
 } catch (error) {
+  if (error.code !== "REVIEW_UNAVAILABLE") {
+    await writeFile(
+      process.env.REVIEW_ARTIFACT_PATH,
+      buildArtifact({
+        conclusion: /timed out/i.test(error.message) ? "timed_out" : "failure",
+        config: context.config,
+        task: context.config.task,
+        visualRequirements:
+          context.config.task === "visuals" ? requestedVisuals : undefined,
+        visualValidation,
+        evidence: evidenceReport,
+        diagnostics: [
+          error.code === "VISUAL_REQUIRED_MISSING"
+            ? error.message
+            : "Analysis failed; inspect protected workflow logs.",
+        ],
+      }),
+    );
+    throw error;
+  }
+  await assertCurrentHead(identity, process.env.GITHUB_TOKEN);
+  if (process.env.GITHUB_STEP_SUMMARY)
+    await appendFile(process.env.GITHUB_STEP_SUMMARY, `${error.message}\n`);
   await writeFile(
     process.env.REVIEW_ARTIFACT_PATH,
     buildArtifact({
-      conclusion: /timed out/i.test(error.message) ? "timed_out" : "failure",
-      config: context.config,
       task: context.config.task,
-      visualRequirements:
-        context.config.task === "visuals" ? requestedVisuals : undefined,
-      visualValidation,
-      evidence: evidenceReport,
-      diagnostics: [
-        error.code === "VISUAL_REQUIRED_MISSING"
-          ? error.message
-          : "Analysis failed; inspect protected workflow logs.",
-      ],
+      conclusion: "neutral",
+      config: context.config,
+      review: null,
+      run: baseRun,
+      selectedSkills: [],
+      omissions: prepared.omissions,
+      diagnostics: [error.message],
     }),
   );
-  throw error;
+  if (process.env.GITHUB_OUTPUT)
+    await appendFile(process.env.GITHUB_OUTPUT, "reviewed=true\n");
 } finally {
   await rm(workspace, { recursive: true, force: true });
 }

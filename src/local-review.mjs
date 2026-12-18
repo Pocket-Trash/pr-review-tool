@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { runClaudeReview } from "./claude.mjs";
 import { runRestrictedReview } from "./opencode.mjs";
 import { filterSkillOverrides } from "./skills.mjs";
 import { mergeCoverageGaps } from "./evidence.mjs";
@@ -63,42 +64,57 @@ if (skipReason) {
 }
 let invocations = 0;
 let usageReports = 0;
-const review = await runRestrictedReview({
-  task: config.task,
-  reviewOnly: config.task === "review",
-  visualPhase: config.visualPhase,
-  apiKey:
-    config.provider === "openrouter"
-      ? process.env.OPENROUTER_API_KEY
-      : process.env.CHEAPER_INFERENCE_API_KEY,
-  provider: config.provider,
-  model: config.model,
-  skills: config.skills,
-  prompt: requirements
-    ? `${config.prompt}\n${visualPrompt(requirements)}`
-    : config.prompt,
-  visualRequirements: requirements,
-  workspace,
-  onSkillsResolved: (skills) => {
-    run.selectedSkills = skills;
-  },
-  onInvocation: () => {
-    invocations += 1;
-  },
-  onUsage: (usage) => {
-    usageReports += 1;
-    for (const [field, value] of Object.entries(usage)) {
-      if (
-        field === "estimatedCostUsd" &&
-        (value === null || run.usage[field] === null)
-      ) {
-        run.usage[field] = null;
-        continue;
-      }
-      if (value !== null) run.usage[field] = (run.usage[field] ?? 0) + value;
+const addUsage = (usage) => {
+  usageReports += 1;
+  for (const [field, value] of Object.entries(usage)) {
+    if (
+      field === "estimatedCostUsd" &&
+      (value === null || run.usage[field] === null)
+    ) {
+      run.usage[field] = null;
+      continue;
     }
-  },
-});
+    if (value !== null) run.usage[field] = (run.usage[field] ?? 0) + value;
+  }
+};
+let review;
+if (config.provider === "claude") {
+  invocations = 1;
+  // Claude Code runs with an empty home folder, so OpenCode skills are not loaded.
+  run.selectedSkills = [];
+  const result = await runClaudeReview({
+    token: process.env.CLAUDE_CODE_OAUTH_TOKEN,
+    model: config.model,
+    prompt: config.prompt,
+    workspace,
+  });
+  addUsage(result.usage);
+  review = result.review;
+} else
+  review = await runRestrictedReview({
+    task: config.task,
+    reviewOnly: config.task === "review",
+    visualPhase: config.visualPhase,
+    apiKey:
+      config.provider === "openrouter"
+        ? process.env.OPENROUTER_API_KEY
+        : process.env.CHEAPER_INFERENCE_API_KEY,
+    provider: config.provider,
+    model: config.model,
+    skills: config.skills,
+    prompt: requirements
+      ? `${config.prompt}\n${visualPrompt(requirements)}`
+      : config.prompt,
+    visualRequirements: requirements,
+    workspace,
+    onSkillsResolved: (skills) => {
+      run.selectedSkills = skills;
+    },
+    onInvocation: () => {
+      invocations += 1;
+    },
+    onUsage: addUsage,
+  });
 run.skillOverrides = filterSkillOverrides(
   run.skillOverrides,
   run.selectedSkills,

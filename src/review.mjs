@@ -1,5 +1,5 @@
 import { visualCommentGaps, visualEvidenceLink } from "./visual-comment.mjs";
-const providers = new Set(["cheaperinference", "openrouter"]);
+const providers = new Set(["cheaperinference", "openrouter", "claude"]);
 const severities = new Set(["critical", "high", "medium", "low"]);
 const diagramKinds = new Set(["architecture", "schema-domain", "schema-er"]);
 const phaseTwoKinds = ["sequence", "state", "dependency", "before-after"];
@@ -71,8 +71,15 @@ export function validateConfig(input) {
   validateVisualPhase(config.visualPhase);
   if (config.visualPhase !== undefined && config.task !== "visuals")
     fail("config.visualPhase", "used only with task visuals");
+  if (
+    config.task === "visuals" &&
+    ["claude", "codex"].includes(config.provider)
+  )
+    fail("config.provider", "cheaperinference or openrouter for visuals");
+  if (config.provider === "codex")
+    fail("config.provider", "claude: Codex reviews are not supported yet");
   if (!providers.has(config.provider))
-    fail("config.provider", "cheaperinference or openrouter");
+    fail("config.provider", "cheaperinference, openrouter or claude");
   string(config.model, "config.model");
   strings(config.skills, "config.skills");
   string(config.prompt, "config.prompt");
@@ -108,11 +115,16 @@ export function validateProductionRoute(configInput) {
       );
     return config;
   }
-  if (config.provider !== "cheaperinference")
-    fail(
-      "config.provider",
-      "cheaperinference until the production routing decision is recorded",
-    );
+  if (config.task === "visuals") {
+    if (config.provider !== "cheaperinference")
+      fail(
+        "config.provider",
+        "cheaperinference until the production routing decision is recorded",
+      );
+    return config;
+  }
+  if (config.provider !== "claude")
+    fail("config.provider", "claude for reviews");
   return config;
 }
 
