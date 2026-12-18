@@ -36,6 +36,7 @@
   },
   "packageManager": "pnpm@12.25.1",
   "devDependencies": {
+    "@anthropic-ai/claude-code": "2.1.341",
     "opencode-ai": "1.19.3",
     "prettier": "3.6.2",
     "skills": "1.7.2"
