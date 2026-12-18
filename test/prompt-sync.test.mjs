@@ -45,7 +45,7 @@ test("prompt sync prints the upstream diff of Pullfrog's review prompts only", a
   );
   assert.match(
     output,
-    /## agents\/reviewer\.ts \(modified\)\n\nThe diff is too large to show here: https:\/\/github\.com\/pullfrog\/pullfrog\/compare\/x\.\.\.y/,
+    /## agents\/reviewer\.ts \(modified\)\n\nGitHub did not include this diff: https:\/\/github\.com\/pullfrog\/pullfrog\/compare\/x\.\.\.y/,
   );
   assert.doesNotMatch(output, /unrelated|codex\.ts/);
 });
@@ -105,4 +105,29 @@ test("pnpm prompt:sync changes no files", async () => {
     await readFile(new URL("../prompts/review.md", import.meta.url)),
     before,
   );
+});
+
+test("pnpm prompt:sync runs through a symlinked checkout", async () => {
+  const { mkdtemp, symlink, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const directory = await mkdtemp(join(tmpdir(), "prompt-sync-link-"));
+  try {
+    const link = join(directory, "repo");
+    await symlink(process.cwd(), link);
+    const bootstrap = `globalThis.fetch = async (url) => new Response(JSON.stringify(url.endsWith("/commits/main") ? { sha: "${"a".repeat(40)}" } : { html_url: "u", total_commits: 0, files: [] }));`;
+    const run = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        `data:text/javascript,${encodeURIComponent(bootstrap)}`,
+        join(link, "scripts/prompt-sync.mjs"),
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /No changes to Pullfrog's review prompts/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

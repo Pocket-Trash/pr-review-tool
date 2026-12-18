@@ -1,5 +1,4 @@
 import { readFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
 
 // Pullfrog's prompts name Pullfrog-only tools, so changes are ported by hand.
 const UPSTREAM = "pullfrog/pullfrog";
@@ -50,13 +49,13 @@ export async function promptSync(fetch = globalThis.fetch, token) {
         `## ${file.filename} (${file.status}${file.previous_filename ? ` from ${file.previous_filename}` : ""})\n\n${
           file.patch
             ? `\`\`\`diff\n${file.patch}\n\`\`\``
-            : `The diff is too large to show here: ${comparison.html_url}`
+            : `GitHub did not include this diff: ${comparison.html_url}`
         }`,
     )
     .join("\n\n")}\n`;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+if (import.meta.main)
   process.stdout.write(
     await promptSync(globalThis.fetch, process.env.GITHUB_TOKEN),
   );
