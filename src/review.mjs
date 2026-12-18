@@ -66,8 +66,20 @@ export function validateConfig(input) {
     "limits",
     "task",
     "visualPhase",
+    "rules",
   ]);
   validateTask(config.task);
+  if (config.rules !== undefined) {
+    if (config.task !== "review")
+      fail("config.rules", "used only with task review");
+    strings(config.rules, "config.rules");
+    for (const [index, path] of config.rules.entries())
+      if (
+        path.startsWith("/") ||
+        path.split("/").some((part) => ["", ".", ".."].includes(part))
+      )
+        fail(`config.rules[${index}]`, "a relative repository path");
+  }
   validateVisualPhase(config.visualPhase);
   if (config.visualPhase !== undefined && config.task !== "visuals")
     fail("config.visualPhase", "used only with task visuals");

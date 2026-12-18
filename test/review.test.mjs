@@ -163,3 +163,23 @@ test("code review findings use P0, P1 and P2, and may have no line", async () =>
   );
   assert.match(markdown, /### P2: Lost update\n\n\*\*src\/queue\.ts\*\* — /);
 });
+
+test("review configs may list trusted rule files from the base branch", async () => {
+  const { validateConfig } = await import("../src/review.mjs");
+  const config = await json("config.review-only.json");
+  const rules = ["AGENTS.md", "docs/coding-standards.md"];
+  assert.deepEqual(validateConfig({ ...config, rules }).rules, rules);
+  for (const bad of [
+    ["../x.md"],
+    ["/etc/passwd"],
+    [""],
+    ["a//b.md"],
+    "AGENTS.md",
+  ])
+    assert.throws(
+      () => validateConfig({ ...config, rules: bad }),
+      /config\.rules/,
+    );
+  const visuals = await json("config.valid.json");
+  assert.throws(() => validateConfig({ ...visuals, rules }), /config\.rules/);
+});
