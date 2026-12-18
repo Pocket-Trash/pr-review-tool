@@ -393,6 +393,8 @@ try {
     await appendFile(process.env.GITHUB_OUTPUT, "reviewed=true\n");
 } catch (error) {
   if (error.code === "REVIEW_UNAVAILABLE") {
+    if (process.env.GITHUB_STEP_SUMMARY)
+      await appendFile(process.env.GITHUB_STEP_SUMMARY, `${error.message}\n`);
     await writeFile(
       process.env.REVIEW_ARTIFACT_PATH,
       buildArtifact({
