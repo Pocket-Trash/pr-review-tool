@@ -71,12 +71,15 @@ export function validateConfig(input) {
   validateVisualPhase(config.visualPhase);
   if (config.visualPhase !== undefined && config.task !== "visuals")
     fail("config.visualPhase", "used only with task visuals");
+  if (
+    config.task === "visuals" &&
+    ["claude", "codex"].includes(config.provider)
+  )
+    fail("config.provider", "cheaperinference or openrouter for visuals");
   if (config.provider === "codex")
     fail("config.provider", "claude: Codex reviews are not supported yet");
   if (!providers.has(config.provider))
     fail("config.provider", "cheaperinference, openrouter or claude");
-  if (config.provider === "claude" && config.task === "visuals")
-    fail("config.provider", "cheaperinference or openrouter for visuals");
   string(config.model, "config.model");
   strings(config.skills, "config.skills");
   string(config.prompt, "config.prompt");

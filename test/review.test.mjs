@@ -93,6 +93,11 @@ test("codex is a known provider that config rejects with a clear message", async
     () => validateProductionRoute({ ...config, provider: "codex" }),
     /config\.provider must be claude: Codex reviews are not supported yet/,
   );
+  const visuals = await json("config.visuals-approved.json");
+  assert.throws(
+    () => validateProductionRoute({ ...visuals, provider: "codex" }),
+    /config\.provider must be cheaperinference or openrouter for visuals/,
+  );
   assert.throws(
     () => validateProductionRoute({ ...config, provider: "gpt" }),
     /config\.provider must be cheaperinference, openrouter or claude/,
