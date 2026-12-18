@@ -2,7 +2,7 @@
 // usage: node scripts/trial-review.mjs <config.json> <owner/repo> <pr-number> <out-dir>
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { githubJson } from "../src/intake.mjs";
@@ -14,11 +14,11 @@ const CONFIG_PATH = ".github/pr-review.json";
 export const trialEvent = (pull, repository) => ({
   action: "opened",
   repository: { full_name: repository },
-  sender: { login: pull.user.login },
+  sender: { login: pull.user.login, type: pull.user.type },
   pull_request: {
     number: pull.number,
     draft: false,
-    user: { login: pull.user.login },
+    user: { login: pull.user.login, type: pull.user.type },
     base: { sha: pull.base.sha, ref: pull.base.ref },
     head: {
       sha: pull.head.sha,
@@ -31,13 +31,46 @@ export const trialEvent = (pull, repository) => ({
 });
 
 // CI reads the config from the base branch; the trial serves a local one instead.
-export function configShim(config, configPath = CONFIG_PATH) {
-  const marker = `/contents/${configPath.split("/").map(encodeURIComponent).join("%2F")}?ref=`;
+export function configShim(config, baseSha) {
+  const marker = `/contents/${CONFIG_PATH.split("/").map(encodeURIComponent).join("%2F")}?ref=${baseSha}`;
   const content = Buffer.from(JSON.stringify(config)).toString("base64");
   return `const original = globalThis.fetch;
 globalThis.fetch = (url, options) => String(url).includes(${JSON.stringify(marker)})
   ? Promise.resolve(new Response(JSON.stringify({ encoding: "base64", content: ${JSON.stringify(content)} })))
   : original(url, options);`;
+}
+
+// Only a clean exit with a review counts as reviewed; anything else is unavailable.
+export function summarize({
+  pull,
+  code,
+  artifact,
+  stepSummary,
+  seconds,
+  model,
+}) {
+  const reviewed = code === 0 && Boolean(artifact?.review);
+  const findings = reviewed ? artifact.review.findings : [];
+  return {
+    pr: pull.number,
+    title: pull.title,
+    exitCode: code,
+    conclusion: reviewed ? artifact.conclusion : "unavailable",
+    artifactConclusion: artifact?.conclusion ?? null,
+    seconds,
+    model,
+    usage: artifact?.run?.usage ?? null,
+    findings: Object.fromEntries(
+      ["P0", "P1", "P2"].map((severity) => [
+        severity,
+        findings.filter((finding) => finding.severity === severity).length,
+      ]),
+    ),
+    diagnostics: [
+      ...stepSummary.split("\n").filter(Boolean),
+      ...(artifact?.diagnostics ?? []),
+    ],
+  };
 }
 
 async function main([configFile, repository, number, outDir]) {
@@ -59,6 +92,15 @@ async function main([configFile, repository, number, outDir]) {
   await mkdir(directory, { recursive: true });
   const eventPath = join(directory, "event.json");
   const artifactPath = join(directory, "artifact.json");
+  const stepSummaryPath = join(directory, "step-summary.md");
+  // A re-run must never report an earlier run's review.
+  for (const name of [
+    "artifact.json",
+    "review.md",
+    "step-summary.md",
+    "summary.json",
+  ])
+    await rm(join(directory, name), { force: true });
   await writeFile(eventPath, JSON.stringify(trialEvent(pull, repository)));
   const started = performance.now();
   // stderr can quote PR content, so it goes to a file, never the terminal.
@@ -67,7 +109,7 @@ async function main([configFile, repository, number, outDir]) {
       process.execPath,
       [
         "--import",
-        `data:text/javascript,${encodeURIComponent(configShim(config))}`,
+        `data:text/javascript,${encodeURIComponent(configShim(config, pull.base.sha))}`,
         fileURLToPath(new URL("../src/automatic-review.mjs", import.meta.url)),
       ],
       {
@@ -83,6 +125,8 @@ async function main([configFile, repository, number, outDir]) {
           REVIEW_CONFIG_PATH: CONFIG_PATH,
           REVIEW_TASK: "review",
           REVIEW_CODE_ENABLED: "true",
+          REVIEW_ARTIFACT_LIMIT_BYTES: "524288",
+          GITHUB_STEP_SUMMARY: stepSummaryPath,
         },
       },
     );
@@ -101,24 +145,16 @@ async function main([configFile, repository, number, outDir]) {
       join(directory, "review.md"),
       renderReview(artifact.config, artifact.review, artifact.run),
     );
-  const findings = artifact?.review?.findings ?? [];
-  const summary = {
-    pr: pull.number,
-    title: pull.title,
-    exitCode: code,
-    // Missing or failed output is unavailable, not zero defects.
-    conclusion: artifact?.review ? artifact.conclusion : "unavailable",
+  const summary = summarize({
+    pull,
+    code,
+    artifact,
+    stepSummary: existsSync(stepSummaryPath)
+      ? await readFile(stepSummaryPath, "utf8")
+      : "",
     seconds,
     model: config.model,
-    usage: artifact?.run?.usage,
-    findings: Object.fromEntries(
-      ["P0", "P1", "P2"].map((severity) => [
-        severity,
-        findings.filter((finding) => finding.severity === severity).length,
-      ]),
-    ),
-    diagnostics: artifact?.diagnostics ?? [],
-  };
+  });
   await writeFile(
     join(directory, "summary.json"),
     `${JSON.stringify(summary, null, 2)}\n`,

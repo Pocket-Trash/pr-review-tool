@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { configShim, trialEvent } from "../scripts/trial-review.mjs";
+import { configShim, summarize, trialEvent } from "../scripts/trial-review.mjs";
 import { resolveAutomaticEvent } from "../src/events.mjs";
 
 const pull = {
@@ -8,7 +8,7 @@ const pull = {
   draft: false,
   state: "closed",
   merged_at: "2026-12-01T00:00:00Z",
-  user: { login: "maintainer" },
+  user: { login: "maintainer", type: "User" },
   base: { sha: "b".repeat(40), ref: "main" },
   head: {
     sha: "a".repeat(40),
@@ -26,7 +26,11 @@ test("a merged PR becomes the opened event CI would have reviewed", () => {
     headSha: "a".repeat(40),
     fork: false,
   });
-  assert.equal(event.sender.login, "maintainer");
+  assert.deepEqual(event.sender, { login: "maintainer", type: "User" });
+  assert.deepEqual(event.pull_request.user, {
+    login: "maintainer",
+    type: "User",
+  });
 });
 
 test("the shim serves only the review config and passes every other request through", async () => {
@@ -38,7 +42,7 @@ test("the shim serves only the review config and passes every other request thro
   };
   // The shim is the source passed to `node --import`.
   await import(
-    `data:text/javascript,${encodeURIComponent(configShim(config, ".github/pr-review.json"))}`
+    `data:text/javascript,${encodeURIComponent(configShim(config, "abc"))}`
   );
   const served = await (
     await fetch(
@@ -51,7 +55,60 @@ test("the shim serves only the review config and passes every other request thro
   );
   assert.equal(served.encoding, "base64");
   await fetch("https://api.github.com/repos/o/r/contents/AGENTS.md?ref=abc");
+  // The same file at the PR head is the PR's own content, not our config.
+  await fetch(
+    "https://api.github.com/repos/o/r/contents/.github%2Fpr-review.json?ref=head",
+  );
   assert.deepEqual(calls, [
     "https://api.github.com/repos/o/r/contents/AGENTS.md?ref=abc",
+    "https://api.github.com/repos/o/r/contents/.github%2Fpr-review.json?ref=head",
   ]);
+});
+
+test("only a clean exit with a review counts as reviewed", () => {
+  const review = {
+    findings: [{ severity: "P1" }, { severity: "P2" }, { severity: "P2" }],
+  };
+  const base = { pull: { number: 7, title: "t" }, seconds: 3, model: "m" };
+  const reviewed = summarize({
+    ...base,
+    code: 0,
+    artifact: {
+      conclusion: "success",
+      review,
+      run: { usage: { inputTokens: 1 } },
+    },
+    stepSummary: "",
+  });
+  assert.equal(reviewed.conclusion, "success");
+  assert.deepEqual(reviewed.findings, { P0: 0, P1: 1, P2: 2 });
+  for (const run of [
+    { code: 1, artifact: { conclusion: "success", review } },
+    { code: 0, artifact: { conclusion: "neutral", review: null } },
+    {
+      code: 0,
+      artifact: undefined,
+      stepSummary: "Review skipped: not eligible\n",
+    },
+  ]) {
+    const summary = summarize({ ...base, stepSummary: "", ...run });
+    assert.equal(summary.conclusion, "unavailable");
+    assert.deepEqual(summary.findings, { P0: 0, P1: 0, P2: 0 });
+  }
+  const skipped = summarize({
+    ...base,
+    code: 0,
+    artifact: undefined,
+    stepSummary: "Review skipped: not eligible\n",
+  });
+  assert.deepEqual(skipped.diagnostics, ["Review skipped: not eligible"]);
+  assert.equal(
+    summarize({
+      ...base,
+      code: 0,
+      artifact: { conclusion: "neutral", review: null },
+      stepSummary: "",
+    }).artifactConclusion,
+    "neutral",
+  );
 });
