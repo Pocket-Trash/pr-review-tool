@@ -117,13 +117,14 @@ test("uses effective permission rather than a privileged-looking custom role", a
   }
 });
 
-test("new human-only visual controls do not change the inactive review lane's legacy event authorization", async () => {
+test("bot review commands are not eligible before any API call", async () => {
   const candidate = manualEvent();
   candidate.comment.user.type = "Bot";
-  assert.equal(
-    (await resolveReviewEvent(candidate, "token", manualFetch(), "review"))
-      .shouldRun,
-    true,
+  assert.deepEqual(
+    await resolveReviewEvent(candidate, "token", async () =>
+      assert.fail("bot command called API"),
+    ),
+    { shouldRun: false, reason: "not eligible: the trigger is a bot" },
   );
 });
 

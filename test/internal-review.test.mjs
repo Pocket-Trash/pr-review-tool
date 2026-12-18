@@ -138,3 +138,22 @@ for (const name of ["new PR", "push"])
       reason: "not eligible: the trigger is a bot",
     });
   });
+
+test("comment: a bot commenter is not eligible", async () => {
+  const pull = internalPull();
+  const event = events.comment();
+  event.comment.user = bot;
+  assert.deepEqual(
+    await resolveReviewEvent(event, "token", github(pull), "review"),
+    { shouldRun: false, reason: "not eligible: the trigger is a bot" },
+  );
+});
+
+test("comment: a PR from a deleted fork is not eligible", async () => {
+  const pull = internalPull();
+  pull.head.repo = null;
+  assert.deepEqual(
+    await resolveReviewEvent(events.comment(), "token", github(pull), "review"),
+    { shouldRun: false, reason: "not eligible: the branch is in a fork" },
+  );
+});

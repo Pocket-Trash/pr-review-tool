@@ -165,8 +165,9 @@ export async function matchesVisualRerun(
 }
 
 // Reviews spend the owner's credentials, so only same-repo PRs to main from writers qualify.
-async function internalReview(identity, pull, triggers, token, fetch) {
-  if (pull.head?.repo?.full_name !== identity.repository)
+// Returns the "not eligible" result, or undefined for an internal PR.
+async function ineligibleReview(repository, pull, triggers, token, fetch) {
+  if (pull.head?.repo?.full_name !== repository)
     return {
       shouldRun: false,
       reason: "not eligible: the branch is in a fork",
@@ -192,7 +193,7 @@ async function internalReview(identity, pull, triggers, token, fetch) {
   const permissions = await Promise.all(
     logins.map((login) =>
       githubJson(
-        `/repos/${identity.repository}/collaborators/${encodeURIComponent(login)}/permission`,
+        `/repos/${repository}/collaborators/${encodeURIComponent(login)}/permission`,
         token,
         fetch,
       ),
@@ -211,7 +212,6 @@ async function internalReview(identity, pull, triggers, token, fetch) {
       shouldRun: false,
       reason: "not eligible: the trigger lacks write access",
     };
-  return identity;
 }
 
 export async function resolveReviewEvent(
@@ -228,12 +228,14 @@ export async function resolveReviewEvent(
   if (event?.pull_request) {
     const identity = resolveAutomaticEvent(event, task);
     if (identity.shouldRun && task === "review")
-      return internalReview(
-        identity,
-        event.pull_request,
-        [event.sender],
-        token,
-        fetch,
+      return (
+        (await ineligibleReview(
+          identity.repository,
+          event.pull_request,
+          [event.sender],
+          token,
+          fetch,
+        )) ?? identity
       );
     if (!identity.shouldRun || task !== "visuals") return identity;
     if (!token) throw new TypeError("GITHUB_TOKEN is required");
@@ -283,11 +285,14 @@ export async function resolveReviewEvent(
     checkbox ? event.sender?.login : event.comment?.user?.login,
     "comment actor login",
   );
-  if (
-    task === "visuals" &&
-    (checkbox ? event.sender : event.comment?.user)?.type === "Bot"
-  )
-    return { shouldRun: false, reason: "bot reruns are not authorized" };
+  if ((checkbox ? event.sender : event.comment?.user)?.type === "Bot")
+    return {
+      shouldRun: false,
+      reason:
+        task === "visuals"
+          ? "bot reruns are not authorized"
+          : "not eligible: the trigger is a bot",
+    };
   const [owner, repo] = repository.split("/");
   if (!owner || !repo) throw new TypeError("repository must be owner/name");
   const [pull, permission] = await Promise.all([
@@ -327,7 +332,18 @@ export async function resolveReviewEvent(
       };
   }
 
-  const identity = {
+  if (task === "review") {
+    // The commenter's write access is already checked above.
+    const ineligible = await ineligibleReview(
+      repository,
+      pull,
+      [],
+      token,
+      fetch,
+    );
+    if (ineligible) return ineligible;
+  }
+  return {
     shouldRun: true,
     repository,
     pullNumber,
@@ -335,9 +351,5 @@ export async function resolveReviewEvent(
     headSha: required(pull.head?.sha, "pull_request.head.sha"),
     fork: required(pull.head?.repo?.fork, "pull_request.head.repo.fork"),
   };
-  // The commenter's write access is already checked above.
-  return task === "review"
-    ? internalReview(identity, pull, [], token, fetch)
-    : identity;
 }
 import { validateTask } from "./review.mjs";
