@@ -96,7 +96,11 @@ test("preflight rejects a trusted review config in the visual workflow before mo
       eventPath,
       JSON.stringify(await fixture("events/pull-request-opened.json")),
     );
-    const config = await fixture("config.valid.json");
+    const config = {
+      ...(await fixture("config.valid.json")),
+      provider: "claude",
+      model: "claude-opus-5-5",
+    };
     const bootstrap = `globalThis.fetch = async (url) => ({ ok: true, json: async () => url.includes('/comments?') ? [] : url.includes('/contents/') ? { encoding: 'base64', content: Buffer.from(${JSON.stringify(JSON.stringify(config))}).toString('base64') } : url.includes('/pulls/') ? { base: { sha: 'base-sha' }, head: { sha: 'head-sha' } } : { files: [] } });`;
     const result = spawnSync(
       process.execPath,

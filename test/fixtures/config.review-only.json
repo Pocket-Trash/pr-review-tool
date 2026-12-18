@@ -1,7 +1,7 @@
 {
   "task": "review",
-  "provider": "cheaperinference",
-  "model": "fixture-model",
+  "provider": "claude",
+  "model": "claude-opus-5-5",
   "skills": ["review-coordinator", "i-have-adhd", "stop-slop"],
   "prompt": "Review supplied source for concrete correctness, security, data and test issues.",
   "generatedFiles": ["**/generated/**"],
