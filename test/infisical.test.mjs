@@ -291,3 +291,29 @@ test("a failed Infisical login prints Infisical's message", async () => {
       "Infisical OIDC login HTTP 401: OIDC subject not allowed for this identity",
   );
 });
+
+test("the claude provider fetches only the Claude Code OAuth token", async () => {
+  const h = harness("CLAUDE_CODE_OAUTH_TOKEN");
+  assert.deepEqual(
+    await fetchInfisicalCredential(
+      "analysis",
+      { ...env, REVIEW_PROVIDER: "claude" },
+      h.fetch,
+      h.mask,
+    ),
+    { name: "CLAUDE_CODE_OAUTH_TOKEN", value: "credential-value" },
+  );
+  assert.equal(
+    h.requests.at(-1).url.pathname,
+    "/api/v4/secrets/CLAUDE_CODE_OAUTH_TOKEN",
+  );
+  await assert.rejects(
+    fetchInfisicalCredential(
+      "analysis",
+      { ...env, REVIEW_PROVIDER: "codex" },
+      h.fetch,
+      h.mask,
+    ),
+    /Invalid analysis credential provider/,
+  );
+});

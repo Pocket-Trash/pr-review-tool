@@ -21,7 +21,7 @@ export async function fetchInfisicalCredential(
   const provider = env.REVIEW_PROVIDER || "cheaperinference";
   if (
     kind === "analysis" &&
-    !["cheaperinference", "openrouter"].includes(provider)
+    !["cheaperinference", "openrouter", "claude"].includes(provider)
   )
     throw new Error("Invalid analysis credential provider");
   for (const name of [
@@ -111,7 +111,9 @@ export async function fetchInfisicalCredential(
   const [secretName, name] =
     kind === "analysis" && provider === "openrouter"
       ? ["OPENROUTER_API_KEY", "OPENROUTER_API_KEY"]
-      : credentials[kind];
+      : kind === "analysis" && provider === "claude"
+        ? ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
+        : credentials[kind];
   const secretUrl = new URL(`/api/v4/secrets/${secretName}`, domain);
   secretUrl.search = new URLSearchParams({
     projectId: env.INFISICAL_PROJECT_ID,
