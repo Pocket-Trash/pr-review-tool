@@ -94,6 +94,8 @@ export async function downloadRepository(
       throw new Error(`unsafe path in repository archive: ${name}`);
     if (parts.some((part) => projectInstructionNames.has(part.toLowerCase())))
       continue;
+    // Search tools obey these, so a PR could hide files from Grep and Glob.
+    if ([".ignore", ".rgignore"].includes(parts.at(-1).toLowerCase())) continue;
     const path = parts.join("/");
     if (size > maxFileBytes) {
       omissions.push(`${path}: over ${maxFileBytes} bytes, not copied`);
@@ -119,7 +121,11 @@ export async function loadTrustedRules(
       `/repos/${identity.repository}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${identity.baseSha}`,
       token,
       fetch,
-    );
+    ).catch((error) => {
+      throw new Error(
+        `trusted rule ${path} could not be read: ${error.message}`,
+      );
+    });
     if (file.type !== "file" || file.encoding !== "base64")
       throw new TypeError(`trusted rule ${path} must be a file`);
     sections.push(

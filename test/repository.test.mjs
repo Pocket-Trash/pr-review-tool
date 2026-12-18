@@ -73,6 +73,8 @@ test("downloads the PR commit as one archive and keeps regular files only", asyn
           ".claude/settings.json": "{}\n",
           ".agents/skills/x/SKILL.md": "x\n",
           "docs/Gemini.md": "x\n",
+          ".ignore": "src/\n",
+          "packages/api/.rgignore": "*\n",
         },
         { "secret-link": "/etc/passwd" },
       ),
@@ -204,5 +206,17 @@ test("trusted rules come from the base commit, never the PR", async () => {
   await assert.rejects(
     loadTrustedRules(identity, ["AGENTS.md"], "token", fetch, 10),
     /trusted rules are larger than 10 bytes/,
+  );
+});
+
+test("a missing trusted rule names its path", async () => {
+  await assert.rejects(
+    loadTrustedRules(
+      identity,
+      ["docs/missing.md"],
+      "token",
+      async () => new Response(null, { status: 404 }),
+    ),
+    /trusted rule docs\/missing\.md could not be read: GitHub API request failed: 404/,
   );
 });
