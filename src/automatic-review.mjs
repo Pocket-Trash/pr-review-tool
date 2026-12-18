@@ -392,44 +392,44 @@ try {
   if (process.env.GITHUB_OUTPUT)
     await appendFile(process.env.GITHUB_OUTPUT, "reviewed=true\n");
 } catch (error) {
-  if (error.code === "REVIEW_UNAVAILABLE") {
-    if (process.env.GITHUB_STEP_SUMMARY)
-      await appendFile(process.env.GITHUB_STEP_SUMMARY, `${error.message}\n`);
+  if (error.code !== "REVIEW_UNAVAILABLE") {
     await writeFile(
       process.env.REVIEW_ARTIFACT_PATH,
       buildArtifact({
-        task: context.config.task,
-        conclusion: "neutral",
+        conclusion: /timed out/i.test(error.message) ? "timed_out" : "failure",
         config: context.config,
-        review: null,
-        run: baseRun,
-        selectedSkills: [],
-        omissions: prepared.omissions,
-        diagnostics: [error.message],
+        task: context.config.task,
+        visualRequirements:
+          context.config.task === "visuals" ? requestedVisuals : undefined,
+        visualValidation,
+        evidence: evidenceReport,
+        diagnostics: [
+          error.code === "VISUAL_REQUIRED_MISSING"
+            ? error.message
+            : "Analysis failed; inspect protected workflow logs.",
+        ],
       }),
     );
-    if (process.env.GITHUB_OUTPUT)
-      await appendFile(process.env.GITHUB_OUTPUT, "reviewed=true\n");
-    process.exit(0);
+    throw error;
   }
+  await assertCurrentHead(identity, process.env.GITHUB_TOKEN);
+  if (process.env.GITHUB_STEP_SUMMARY)
+    await appendFile(process.env.GITHUB_STEP_SUMMARY, `${error.message}\n`);
   await writeFile(
     process.env.REVIEW_ARTIFACT_PATH,
     buildArtifact({
-      conclusion: /timed out/i.test(error.message) ? "timed_out" : "failure",
-      config: context.config,
       task: context.config.task,
-      visualRequirements:
-        context.config.task === "visuals" ? requestedVisuals : undefined,
-      visualValidation,
-      evidence: evidenceReport,
-      diagnostics: [
-        error.code === "VISUAL_REQUIRED_MISSING"
-          ? error.message
-          : "Analysis failed; inspect protected workflow logs.",
-      ],
+      conclusion: "neutral",
+      config: context.config,
+      review: null,
+      run: baseRun,
+      selectedSkills: [],
+      omissions: prepared.omissions,
+      diagnostics: [error.message],
     }),
   );
-  throw error;
+  if (process.env.GITHUB_OUTPUT)
+    await appendFile(process.env.GITHUB_OUTPUT, "reviewed=true\n");
 } finally {
   await rm(workspace, { recursive: true, force: true });
 }

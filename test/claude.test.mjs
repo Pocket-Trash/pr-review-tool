@@ -233,3 +233,27 @@ test("local reviews run claude configs on the locked-down runner", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a crash that prints no JSON keeps Claude's own error", async () => {
+  const root = await workspace();
+  const crash = Object.assign(new Error("Command failed: claude"), {
+    stdout: "panic: native crash",
+    stderr: "boom",
+  });
+  try {
+    await assert.rejects(
+      runClaudeReview({
+        token: "fixture-oauth-token",
+        model: "claude-opus-5-5",
+        prompt: "Review the change.",
+        workspace: join(root, "workspace"),
+        execute: async () => {
+          throw crash;
+        },
+      }),
+      (error) => error === crash,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

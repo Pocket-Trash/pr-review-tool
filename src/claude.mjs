@@ -47,6 +47,7 @@ export async function runClaudeReview({
     // Split each changed file onto its own lines so Read can page through it.
     await materializeReviewEvidence(folder);
     let stdout;
+    let exitError;
     try {
       ({ stdout } = await execute(
         CLAUDE_BINARY,
@@ -79,8 +80,15 @@ export async function runClaudeReview({
       // Claude Code exits 1 on API errors but still prints its JSON result.
       if (!error.stdout) throw error;
       stdout = error.stdout;
+      exitError = error;
     }
-    const result = JSON.parse(stdout);
+    let result;
+    try {
+      result = JSON.parse(stdout);
+    } catch (parseError) {
+      // Keep the exit error and its stderr when a crash prints no JSON.
+      throw exitError ?? parseError;
+    }
     if (result.is_error && result.api_error_status === 429)
       throw Object.assign(
         new Error(
