@@ -70,8 +70,8 @@ export function validateConfig(input) {
   ]);
   validateTask(config.task);
   if (config.rules !== undefined) {
-    if (config.task !== "review")
-      fail("config.rules", "used only with task review");
+    if (config.task !== "review" || config.provider !== "claude")
+      fail("config.rules", "used only with task review and provider claude");
     strings(config.rules, "config.rules");
     for (const [index, path] of config.rules.entries())
       if (

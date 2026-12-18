@@ -180,6 +180,10 @@ test("review configs may list trusted rule files from the base branch", async ()
       () => validateConfig({ ...config, rules: bad }),
       /config\.rules/,
     );
+  assert.throws(
+    () => validateConfig({ ...config, provider: "openrouter", rules }),
+    /config\.rules/,
+  );
   const visuals = await json("config.valid.json");
   assert.throws(() => validateConfig({ ...visuals, rules }), /config\.rules/);
 });

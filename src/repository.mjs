@@ -56,9 +56,11 @@ export async function downloadRepository(
     });
   } catch (error) {
     if (error.code === "ERR_BUFFER_TOO_LARGE" || error instanceof RangeError)
-      throw new Error(
-        `repository archive is larger than ${maxTotalBytes} bytes`,
-      );
+      return {
+        omissions: [
+          `the repository archive is larger than ${maxTotalBytes} bytes, so repo/ was not provided`,
+        ],
+      };
     throw error;
   }
   const omissions = [];

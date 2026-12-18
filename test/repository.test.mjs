@@ -140,7 +140,7 @@ test("skips links and devices and rejects paths that leave the folder", async ()
   }
 });
 
-test("leaves out files over the size limit and fails on an oversized archive", async () => {
+test("leaves out files over the size limit and skips an oversized archive", async () => {
   const destination = await mkdtemp(join(tmpdir(), "repository-test-out-"));
   try {
     const result = await downloadRepository(
@@ -159,16 +159,23 @@ test("leaves out files over the size limit and fails on an oversized archive", a
     assert.deepEqual(result.omissions, [
       "big.bin: over 1024 bytes, not copied",
     ]);
-    await assert.rejects(
-      downloadRepository(
+    // Too large for repo/: the review still runs on the diff evidence.
+    const empty = await mkdtemp(join(tmpdir(), "repository-test-out-"));
+    try {
+      const oversized = await downloadRepository(
         identity,
         "token",
-        destination,
+        empty,
         serve(tarball(tarEntry("root/a.txt", "x".repeat(600)))).fetch,
         { maxTotalBytes: 512 },
-      ),
-      /repository archive is larger than 512 bytes/,
-    );
+      );
+      assert.deepEqual(oversized.omissions, [
+        "the repository archive is larger than 512 bytes, so repo/ was not provided",
+      ]);
+      assert.deepEqual(await listFiles(empty), []);
+    } finally {
+      await rm(empty, { recursive: true, force: true });
+    }
   } finally {
     await rm(destination, { recursive: true, force: true });
   }
