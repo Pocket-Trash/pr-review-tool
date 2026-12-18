@@ -11,6 +11,7 @@ import {
   validatePreparedWorkspace,
 } from "./opencode.mjs";
 import { validateCodeReview } from "./review.mjs";
+import { materializeReviewEvidence } from "./workspace.mjs";
 
 const manifestUrl = new URL(
   "../node_modules/@anthropic-ai/claude-code/package.json",
@@ -43,6 +44,8 @@ export async function runClaudeReview({
   try {
     await cp(workspace, folder, { recursive: true });
     await validatePreparedWorkspace(folder);
+    // Split each changed file onto its own lines so Read can page through it.
+    await materializeReviewEvidence(folder);
     let stdout;
     try {
       ({ stdout } = await execute(
