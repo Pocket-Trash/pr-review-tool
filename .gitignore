@@ -1,5 +1,5 @@
 node_modules/
-review.md
+/review.md
 .agents/
 .opencode/
 skills/install-status.json
