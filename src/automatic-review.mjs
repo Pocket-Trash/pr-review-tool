@@ -17,6 +17,7 @@ import {
   loadRepositoryFile,
 } from "./intake.mjs";
 import { runClaudeReview } from "./claude.mjs";
+import { downloadRepository, loadTrustedRules } from "./repository.mjs";
 import { runRestrictedReview } from "./opencode.mjs";
 import {
   renderReview,
@@ -273,9 +274,26 @@ try {
         Buffer.byteLength(JSON.stringify(prepared.files)),
     ),
   );
+  let trustedRules = "";
+  let repositoryOmissions = [];
+  if (context.config.provider === "claude") {
+    // The whole repo at the PR head, as plain files with instruction files removed.
+    const repository = await downloadRepository(
+      identity,
+      process.env.GITHUB_TOKEN,
+      join(workspace, "repo"),
+    );
+    // Repo-wide, so kept out of the published coverage gaps.
+    repositoryOmissions = repository.omissions;
+    trustedRules = await loadTrustedRules(
+      identity,
+      context.config.rules ?? [],
+      process.env.GITHUB_TOKEN,
+    );
+  }
   await writeFile(
     join(workspace, "pull-request.json"),
-    `${JSON.stringify({ identity, pull: context.pull, files: prepared.files, eligibilityFiles: prepared.eligibilityFiles, packageEvidence: summarizePackageEvidence(packageEvidence, { maxBytes: packageEvidenceBudget }), omissions: prepared.omissions }, null, 2)}\n`,
+    `${JSON.stringify({ identity, pull: context.pull, files: prepared.files, eligibilityFiles: prepared.eligibilityFiles, packageEvidence: summarizePackageEvidence(packageEvidence, { maxBytes: packageEvidenceBudget }), omissions: prepared.omissions, repositoryOmissions }, null, 2)}\n`,
   );
   let effectiveSkills = skillSelection.selected;
   const effectiveUsage = { ...baseRun.usage };
@@ -305,7 +323,9 @@ try {
     const result = await runClaudeReview({
       token: process.env.CLAUDE_CODE_OAUTH_TOKEN,
       model: context.config.model,
-      prompt: context.config.prompt,
+      prompt: [context.config.prompt, trustedRules]
+        .filter(Boolean)
+        .join("\n\n"),
       workspace,
     });
     addUsage(result.usage);

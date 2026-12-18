@@ -287,3 +287,25 @@ test("a timeout stays a timeout even when Claude prints a result", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a prompt too large for one argument fails before Claude starts", async () => {
+  const root = await workspace();
+  let started = false;
+  try {
+    await assert.rejects(
+      runClaudeReview({
+        token: "fixture-oauth-token",
+        model: "claude-opus-5-5",
+        prompt: "x".repeat(120 * 1024),
+        workspace: join(root, "workspace"),
+        execute: async () => {
+          started = true;
+        },
+      }),
+      /review prompt is larger than 120 KiB/,
+    );
+    assert.equal(started, false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -37,6 +37,12 @@ export async function runClaudeReview({
   if (!token) throw new TypeError("CLAUDE_CODE_OAUTH_TOKEN is required");
   if (!model) throw new TypeError("model is required");
   if (!workspace) throw new TypeError("workspace is required");
+  const fullPrompt = reviewPrompt(prompt);
+  // Linux caps one argument at 128 KiB.
+  if (Buffer.byteLength(fullPrompt) > 120 * 1024)
+    throw new Error(
+      "review prompt is larger than 120 KiB; shorten the config prompt or rules",
+    );
   const home = await realpath(await mkdtemp(join(tmpdir(), "pr-review-home-")));
   const folder = await realpath(
     await mkdtemp(join(tmpdir(), "pr-review-claude-")),
@@ -61,7 +67,7 @@ export async function runClaudeReview({
           model,
           "--output-format",
           "json",
-          reviewPrompt(prompt),
+          fullPrompt,
         ],
         {
           cwd: folder,
