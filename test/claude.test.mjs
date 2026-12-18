@@ -14,6 +14,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { runClaudeReview } from "../src/claude.mjs";
 import { executeFile } from "../src/opencode.mjs";
+import { reviewPrompt } from "../src/review-prompt.mjs";
 import { mockAnthropic } from "./helpers/mock-anthropic.mjs";
 
 const review = await readFile(
@@ -109,6 +110,7 @@ test("Claude reads only the review folder: hooks, symlinks, /proc, searches outs
     "--model",
   ]);
   assert.equal(args[6], "claude-opus-5-5");
+  assert.equal(args.at(-1), reviewPrompt("Review the change."));
   for (const flag of ["--bare", "--allowedTools", "--allowed-tools"])
     assert.equal(args.includes(flag), false);
   assert.deepEqual(home, []);
