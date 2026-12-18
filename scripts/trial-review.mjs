@@ -11,9 +11,10 @@ import { renderReview, validateProductionRoute } from "../src/review.mjs";
 const CONFIG_PATH = ".github/pr-review.json";
 
 // The event GitHub sent when the PR opened, rebuilt from the PR itself.
+// GitHub's own spelling of the repo name, as CI's event carries it.
 export const trialEvent = (pull, repository) => ({
   action: "opened",
-  repository: { full_name: repository },
+  repository: { full_name: pull.base.repo?.full_name ?? repository },
   sender: { login: pull.user.login, type: pull.user.type },
   pull_request: {
     number: pull.number,
@@ -50,7 +51,7 @@ export function summarize({
   model,
 }) {
   const reviewed = code === 0 && Boolean(artifact?.review);
-  const findings = reviewed ? artifact.review.findings : [];
+
   return {
     pr: pull.number,
     title: pull.title,
@@ -60,14 +61,20 @@ export function summarize({
     seconds,
     model,
     usage: artifact?.run?.usage ?? null,
-    findings: Object.fromEntries(
-      ["P0", "P1", "P2"].map((severity) => [
-        severity,
-        findings.filter((finding) => finding.severity === severity).length,
-      ]),
-    ),
+    // Unavailable is not zero defects, so it has no counts.
+    findings: reviewed
+      ? Object.fromEntries(
+          ["P0", "P1", "P2"].map((severity) => [
+            severity,
+            artifact.review.findings.filter(
+              (finding) => finding.severity === severity,
+            ).length,
+          ]),
+        )
+      : null,
+    // On success the step summary is the whole review, which review.md already holds.
     diagnostics: [
-      ...stepSummary.split("\n").filter(Boolean),
+      ...(reviewed ? [] : stepSummary.split("\n").filter(Boolean)),
       ...(artifact?.diagnostics ?? []),
     ],
   };
@@ -160,7 +167,9 @@ async function main([configFile, repository, number, outDir]) {
     `${JSON.stringify(summary, null, 2)}\n`,
   );
   process.stdout.write(
-    `#${summary.pr} ${summary.conclusion} in ${seconds}s: P0 ${summary.findings.P0}, P1 ${summary.findings.P1}, P2 ${summary.findings.P2}\n`,
+    summary.findings
+      ? `#${summary.pr} ${summary.conclusion} in ${seconds}s: P0 ${summary.findings.P0}, P1 ${summary.findings.P1}, P2 ${summary.findings.P2}\n`
+      : `#${summary.pr} unavailable in ${seconds}s (see ${join(directory, "stderr.log")})\n`,
   );
 }
 

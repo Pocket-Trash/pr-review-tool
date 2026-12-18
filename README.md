@@ -17,7 +17,7 @@ Run `pnpm prompt:sync` every quarter, or when reviews disappoint. It prints what
 
 ## Trial runs
 
-`pnpm review:trial <config.json> <owner/repo> <pr-number> <out-dir>` runs CI's review entry point on one PR on your machine and posts nothing. The config comes from the local file instead of the base branch. Set `GITHUB_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`. Each PR's `review.md`, `summary.json` and `stderr.log` go in `<out-dir>`; keep that folder out of Git, because reviews can quote repository content.
+`pnpm review:trial <config.json> <owner/repo> <pr-number> <out-dir>` runs CI's review entry point on one PR on your machine and posts nothing. The config comes from the local file instead of the base branch. Set `GITHUB_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`. Each PR's `review.md`, `summary.json` and `stderr.log` go in `<out-dir>`; keep that folder out of Git, because reviews can quote repository content. When a run is unavailable, `stderr.log` holds the cause; the "workflow logs" wording in its diagnostics comes from CI.
 
 ## Dependency policy
 

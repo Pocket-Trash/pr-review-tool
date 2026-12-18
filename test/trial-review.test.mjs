@@ -17,7 +17,13 @@ const pull = {
 };
 
 test("a merged PR becomes the opened event CI would have reviewed", () => {
-  const event = trialEvent(pull, "Pocket-Trash/pocket-trash");
+  const event = trialEvent(
+    {
+      ...pull,
+      base: { ...pull.base, repo: { full_name: "Pocket-Trash/pocket-trash" } },
+    },
+    "pocket-trash/POCKET-TRASH",
+  );
   assert.deepEqual(resolveAutomaticEvent(event), {
     shouldRun: true,
     repository: "Pocket-Trash/pocket-trash",
@@ -78,9 +84,10 @@ test("only a clean exit with a review counts as reviewed", () => {
       review,
       run: { usage: { inputTokens: 1 } },
     },
-    stepSummary: "",
+    stepSummary: "## PR Review\n\n### P1: Lost update\n",
   });
   assert.equal(reviewed.conclusion, "success");
+  assert.deepEqual(reviewed.diagnostics, []);
   assert.deepEqual(reviewed.findings, { P0: 0, P1: 1, P2: 2 });
   for (const run of [
     { code: 1, artifact: { conclusion: "success", review } },
@@ -93,7 +100,7 @@ test("only a clean exit with a review counts as reviewed", () => {
   ]) {
     const summary = summarize({ ...base, stepSummary: "", ...run });
     assert.equal(summary.conclusion, "unavailable");
-    assert.deepEqual(summary.findings, { P0: 0, P1: 0, P2: 0 });
+    assert.equal(summary.findings, null);
   }
   const skipped = summarize({
     ...base,
