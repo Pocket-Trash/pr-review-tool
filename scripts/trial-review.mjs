@@ -166,6 +166,7 @@ async function main([configFile, repository, number, outDir]) {
     join(directory, "summary.json"),
     `${JSON.stringify(summary, null, 2)}\n`,
   );
+  process.exitCode = summary.findings ? 0 : 1;
   process.stdout.write(
     summary.findings
       ? `#${summary.pr} ${summary.conclusion} in ${seconds}s: P0 ${summary.findings.P0}, P1 ${summary.findings.P1}, P2 ${summary.findings.P2}\n`
