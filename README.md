@@ -11,7 +11,7 @@ pnpm fixture
 
 Code reviews use `prompts/review.md`, adapted by hand from [Pullfrog](https://github.com/pullfrog/pullfrog)'s MIT-licensed review prompt. The file keeps Pullfrog's license notice and the Pullfrog commit it came from.
 
-Claude reviews read the whole repository at the PR's head commit from one archive download. Only regular files are kept, and agent instruction files such as `CLAUDE.md`, `AGENTS.md` and `.claude/` are removed, so a PR can't change what the reviewer is told. List the repository's own rules in the review config's `rules`, for example `["AGENTS.md", "docs/coding-standards.md"]`. They are read from the base branch and added to the prompt, up to 64 KiB.
+Claude reviews read the whole repository at the PR's head commit from one archive download. Only regular files are kept, and agent instruction files such as `CLAUDE.md`, `AGENTS.md` and `.claude/` are removed, so a PR can't change what the reviewer is told. List the repository's own rules in the review config's `rules`, for example `["AGENTS.md", "docs/coding-standards.md"]`. They are read from the base branch and added to the prompt, up to 64 KiB. List every file those rules point to, because the reviewer treats the PR's copy of any other file as untrusted. Update a repository to this reviewer version before adding `rules`: older versions reject the field and fail every review.
 
 Run `pnpm prompt:sync` every quarter, or when reviews disappoint. It prints what Pullfrog changed in its review prompts since that commit and changes no files. Port the useful parts by hand in a normal PR, then update the file's `Source commit`. Set `GITHUB_TOKEN` if GitHub rate-limits the request.
 

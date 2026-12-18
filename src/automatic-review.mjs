@@ -275,6 +275,7 @@ try {
     ),
   );
   let trustedRules = "";
+  let repositoryOmissions = [];
   if (context.config.provider === "claude") {
     // The whole repo at the PR head, as plain files with instruction files removed.
     const repository = await downloadRepository(
@@ -282,7 +283,8 @@ try {
       process.env.GITHUB_TOKEN,
       join(workspace, "repo"),
     );
-    prepared.omissions.push(...repository.omissions);
+    // Repo-wide, so kept out of the published coverage gaps.
+    repositoryOmissions = repository.omissions;
     trustedRules = await loadTrustedRules(
       identity,
       context.config.rules ?? [],
@@ -291,7 +293,7 @@ try {
   }
   await writeFile(
     join(workspace, "pull-request.json"),
-    `${JSON.stringify({ identity, pull: context.pull, files: prepared.files, eligibilityFiles: prepared.eligibilityFiles, packageEvidence: summarizePackageEvidence(packageEvidence, { maxBytes: packageEvidenceBudget }), omissions: prepared.omissions }, null, 2)}\n`,
+    `${JSON.stringify({ identity, pull: context.pull, files: prepared.files, eligibilityFiles: prepared.eligibilityFiles, packageEvidence: summarizePackageEvidence(packageEvidence, { maxBytes: packageEvidenceBudget }), omissions: prepared.omissions, repositoryOmissions }, null, 2)}\n`,
   );
   let effectiveSkills = skillSelection.selected;
   const effectiveUsage = { ...baseRun.usage };
