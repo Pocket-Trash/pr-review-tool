@@ -78,7 +78,8 @@ export async function runClaudeReview({
       ));
     } catch (error) {
       // Claude Code exits 1 on API errors but still prints its JSON result.
-      if (!error.stdout) throw error;
+      if (!error.stdout || error.code === "ETIMEDOUT" || error.killed)
+        throw error;
       stdout = error.stdout;
       exitError = error;
     }

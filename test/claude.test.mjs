@@ -40,6 +40,7 @@ test("Claude reads only the review folder: hooks, symlinks, /proc, searches outs
       { name: "Bash", input: { command: `touch ${marker}` } },
       { name: "Grep", input: { pattern: "PATH", path: "/proc/self" } },
       { name: "Glob", input: { pattern: "*", path: "OUTSIDE" } },
+      { name: "Read", input: { file_path: "OUTSIDE_FILE" } },
     ],
     review,
   );
@@ -75,6 +76,7 @@ test("Claude reads only the review folder: hooks, symlinks, /proc, searches outs
         mock.paths.LINK = join(options.cwd, "link.md");
         mock.paths.INSIDE = join(options.cwd, "change.md");
         mock.paths.OUTSIDE = root;
+        mock.paths.OUTSIDE_FILE = join(root, "outside-secret.txt");
         return executeFile(command, args, {
           ...options,
           env: { ...options.env, ANTHROPIC_BASE_URL: mock.url },
@@ -82,8 +84,8 @@ test("Claude reads only the review folder: hooks, symlinks, /proc, searches outs
       },
     });
     assert.deepEqual(result.review, JSON.parse(review));
-    const [proc, link, inside, bash, grep, glob] = mock.results;
-    for (const denied of [proc, link, bash, grep, glob]) {
+    const [proc, link, inside, bash, grep, glob, outside] = mock.results;
+    for (const denied of [proc, link, bash, grep, glob, outside]) {
       assert.equal(denied.isError, true);
       assert.doesNotMatch(
         denied.content,
@@ -252,6 +254,31 @@ test("a crash that prints no JSON keeps Claude's own error", async () => {
         },
       }),
       (error) => error === crash,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a timeout stays a timeout even when Claude prints a result", async () => {
+  const root = await workspace();
+  const timeout = Object.assign(new Error("claude timed out after 1ms"), {
+    code: "ETIMEDOUT",
+    killed: true,
+    stdout: JSON.stringify({ type: "result", is_error: true }),
+  });
+  try {
+    await assert.rejects(
+      runClaudeReview({
+        token: "fixture-oauth-token",
+        model: "claude-opus-5-5",
+        prompt: "Review the change.",
+        workspace: join(root, "workspace"),
+        execute: async () => {
+          throw timeout;
+        },
+      }),
+      /timed out/,
     );
   } finally {
     await rm(root, { recursive: true, force: true });

@@ -343,7 +343,8 @@ try {
   review.coverageGaps = mergeCoverageGaps(
     review.coverageGaps,
     prepared.omissions,
-    skillSelection.coverageGaps,
+    // Claude Code loads no skills, so skill install notes do not apply.
+    context.config.provider === "claude" ? [] : skillSelection.coverageGaps,
   );
   if (usageReports < invocationCount) effectiveUsage.estimatedCostUsd = null;
   if (effectiveUsage.estimatedCostUsd === null)
