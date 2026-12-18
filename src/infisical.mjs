@@ -56,7 +56,19 @@ export async function fetchInfisicalCredential(
     } catch {
       throw new Error(`${label} request failed`);
     }
-    if (!response.ok) throw new Error(`${label} HTTP ${response.status}`);
+    if (!response.ok) {
+      // Only Infisical's login errors are shown: they hold no secrets, unlike other bodies.
+      const message =
+        label === "Infisical OIDC login" &&
+        (await response.json().catch(() => ({})))?.message;
+      throw new Error(
+        `${label} HTTP ${response.status}${
+          typeof message === "string" && message.trim()
+            ? `: ${message.replace(/\s+/g, " ").trim().slice(0, 300)}`
+            : ""
+        }`,
+      );
+    }
     try {
       return await response.json();
     } catch {

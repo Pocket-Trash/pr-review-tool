@@ -164,6 +164,56 @@ export async function matchesVisualRerun(
   );
 }
 
+// Reviews spend the owner's credentials, so only same-repo PRs to main from writers qualify.
+// Returns the "not eligible" result, or undefined for an internal PR.
+async function ineligibleReview(repository, pull, triggers, token, fetch) {
+  if (pull.head?.repo?.full_name !== repository)
+    return {
+      shouldRun: false,
+      reason: "not eligible: the branch is in a fork",
+    };
+  if (pull.base?.ref !== "main")
+    return {
+      shouldRun: false,
+      reason: "not eligible: the PR does not target main",
+    };
+  // App bots have no collaborator permission to look up.
+  if (pull.user?.type === "Bot")
+    return { shouldRun: false, reason: "not eligible: the PR author is a bot" };
+  if (triggers.some((user) => user?.type === "Bot"))
+    return { shouldRun: false, reason: "not eligible: the trigger is a bot" };
+  if (!token) throw new TypeError("GITHUB_TOKEN is required");
+  const author = required(pull.user?.login, "pull_request.user.login");
+  const logins = [
+    ...new Set([
+      author,
+      ...triggers.map((user) => required(user?.login, "sender.login")),
+    ]),
+  ];
+  const permissions = await Promise.all(
+    logins.map((login) =>
+      githubJson(
+        `/repos/${repository}/collaborators/${encodeURIComponent(login)}/permission`,
+        token,
+        fetch,
+      ),
+    ),
+  );
+  const denied = logins.filter(
+    (_, index) => !manualPermissions.has(permissions[index].permission),
+  );
+  if (denied.includes(author))
+    return {
+      shouldRun: false,
+      reason: "not eligible: the PR author lacks write access",
+    };
+  if (denied.length)
+    return {
+      shouldRun: false,
+      reason: "not eligible: the trigger lacks write access",
+    };
+}
+
 export async function resolveReviewEvent(
   event,
   token,
@@ -177,6 +227,16 @@ export async function resolveReviewEvent(
     comment?.body?.includes(visualAdmissionStamp(event, runId, runAttempt));
   if (event?.pull_request) {
     const identity = resolveAutomaticEvent(event, task);
+    if (identity.shouldRun && task === "review")
+      return (
+        (await ineligibleReview(
+          identity.repository,
+          event.pull_request,
+          [event.sender],
+          token,
+          fetch,
+        )) ?? identity
+      );
     if (!identity.shouldRun || task !== "visuals") return identity;
     if (!token) throw new TypeError("GITHUB_TOKEN is required");
     const existing = findOwnedMarkerComment(
@@ -225,11 +285,14 @@ export async function resolveReviewEvent(
     checkbox ? event.sender?.login : event.comment?.user?.login,
     "comment actor login",
   );
-  if (
-    task === "visuals" &&
-    (checkbox ? event.sender : event.comment?.user)?.type === "Bot"
-  )
-    return { shouldRun: false, reason: "bot reruns are not authorized" };
+  if ((checkbox ? event.sender : event.comment?.user)?.type === "Bot")
+    return {
+      shouldRun: false,
+      reason:
+        task === "visuals"
+          ? "bot reruns are not authorized"
+          : "not eligible: the trigger is a bot",
+    };
   const [owner, repo] = repository.split("/");
   if (!owner || !repo) throw new TypeError("repository must be owner/name");
   const [pull, permission] = await Promise.all([
@@ -269,6 +332,17 @@ export async function resolveReviewEvent(
       };
   }
 
+  if (task === "review") {
+    // The commenter's write access is already checked above.
+    const ineligible = await ineligibleReview(
+      repository,
+      pull,
+      [],
+      token,
+      fetch,
+    );
+    if (ineligible) return ineligible;
+  }
   return {
     shouldRun: true,
     repository,

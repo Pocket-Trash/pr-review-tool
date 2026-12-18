@@ -169,7 +169,7 @@ jobs:
         name: Fetch model credential from Infisical
         if: steps.preflight.outcome == 'success' && steps.preflight.outputs.runnable == 'true' && env.INFISICAL_GITHUB_IDENTITY_ID != ''
         continue-on-error: true
-        run: node reviewer/src/infisical.mjs analysis 2> "${{ runner.temp }}/review-error.log"
+        run: node reviewer/src/infisical.mjs analysis
         env:
           REVIEW_PROVIDER: ${{ steps.preflight.outputs.provider }}
           INFISICAL_PROJECT_ID: ${{ inputs.infisical-project-id }}

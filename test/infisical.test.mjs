@@ -173,13 +173,18 @@ test("authentication and secret failures cannot expose response bodies or fall b
         return {
           ok: false,
           status: 403,
-          json: async () => ({ secretValue: "must-not-leak" }),
+          json: async () => ({
+            secretValue: "must-not-leak",
+            message: "must-not-leak",
+          }),
         };
       return h.fetch(...args);
     };
     await assert.rejects(
       fetchInfisicalCredential("analysis", env, fetch, h.mask),
-      /HTTP 403/,
+      (error) =>
+        /HTTP 403/.test(error.message) &&
+        (failureAt === 2 || !error.message.includes("must-not-leak")),
     );
     assert.equal(calls, failureAt);
   }
@@ -263,4 +268,26 @@ test("PEM newlines are masked and exported without environment-command injection
   const delimiter = header.split("<<")[1];
   assert.equal(output, `${header}\n${value}\n${delimiter}\n`);
   assert.match(delimiter, /^pr_review_[a-f0-9-]+$/);
+});
+
+test("a failed Infisical login prints Infisical's message", async () => {
+  const h = harness("CHEAPERINFERENCE_API_KEY");
+  let calls = 0;
+  const fetch = (...args) =>
+    ++calls === 2
+      ? {
+          ok: false,
+          status: 401,
+          json: async () => ({
+            statusCode: 401,
+            message: "OIDC subject not allowed\nfor this identity",
+          }),
+        }
+      : h.fetch(...args);
+  await assert.rejects(
+    fetchInfisicalCredential("analysis", env, fetch, h.mask),
+    (error) =>
+      error.message ===
+      "Infisical OIDC login HTTP 401: OIDC subject not allowed for this identity",
+  );
 });
