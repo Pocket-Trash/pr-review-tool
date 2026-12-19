@@ -116,8 +116,12 @@ function verdict(findings) {
     findings.length - blocking,
     "non-blocking finding",
   );
+  // Pullfrog marks a P0 as a caution and any other blocker as important.
+  const alert = findings.some(({ severity }) => severity === "P0")
+    ? "CAUTION"
+    : "IMPORTANT";
   return blocking
-    ? `> [!IMPORTANT]\n> ${plural(blocking, "blocking finding")} and ${nonBlocking} (${counts}).`
+    ? `> [!${alert}]\n> ${plural(blocking, "blocking finding")} and ${nonBlocking} (${counts}).`
     : `> ℹ️ No blocking issues — ${nonBlocking} (${counts}).`;
 }
 
@@ -172,7 +176,7 @@ function reviewSummary({
     group("Non-blocking", (finding) => !blocks(finding)),
     carried.length &&
       carriedCount &&
-      `### Still open from earlier reviews\n\n${carried.length} findings from earlier reviews are still open, ${carried.filter(blocks).length} of them blocking.`,
+      `## Still open from earlier reviews\n\nEarlier reviews left ${plural(carried.length, "open finding")}, ${carried.filter(blocks).length} of them blocking.`,
     `Reviewed commit: ${reviewedSha}`,
   ]
     .filter(Boolean)

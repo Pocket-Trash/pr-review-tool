@@ -690,7 +690,7 @@ test("P0 and P1 findings go inline; a bad or missing line and every P2 go to a s
   );
   assert.ok(
     post.body.body.startsWith(
-      "## PR Review\n\n> [!IMPORTANT]\n> 3 blocking findings and 1 non-blocking finding (1 P0, 2 P1, 1 P2).",
+      "## PR Review\n\n> [!CAUTION]\n> 3 blocking findings and 1 non-blocking finding (1 P0, 2 P1, 1 P2).",
     ),
   );
   assert.match(
@@ -702,7 +702,7 @@ test("P0 and P1 findings go inline; a bad or missing line and every P2 go to a s
     ({ url, method }) =>
       url.endsWith("/issues/comments/22") && method === "PATCH",
   );
-  assert.match(comment.body.body, /\[!IMPORTANT\]\n> 3 blocking findings/);
+  assert.match(comment.body.body, /\[!CAUTION\]\n> 3 blocking findings/);
   assert.doesNotMatch(comment.body.body, /Inline bug|Removed line|Minor note/);
 });
 
@@ -1055,4 +1055,47 @@ test("a publish retry skips the state its own run wrote, and no comparison means
   assert.doesNotMatch(retried, /Same run/);
   // Claude never saw the earlier findings, so carrying them would repeat them.
   assert.doesNotMatch(await post(null), /Still open from earlier reviews/);
+});
+
+test("past the body limit, carried findings become a count outside both groups", async () => {
+  const bot = { login: "pockettrash[bot]", type: "Bot" };
+  const findings = Array.from({ length: 200 }, (_, index) => ({
+    id: `99.1-${index}`,
+    severity: index ? "P2" : "P1",
+    title: `Old finding ${index} ${"x".repeat(300)}`,
+    file: "a",
+    inline: false,
+  }));
+  const mock = mockPublication("99:1", run.reviewedSha, [], 200, {
+    reviews: [
+      {
+        user: bot,
+        body: encodeReviewState({
+          reviewedSha: "a".repeat(40),
+          runId: "99",
+          findings,
+        }),
+      },
+    ],
+  });
+  await publishReview({
+    ...publishOptions,
+    artifact: {
+      ...artifact,
+      comparison: { baseline: "a".repeat(40), status: "incremental" },
+    },
+    fetch: mock.fetch,
+  });
+  const body = mock.calls.find(
+    ({ url, method }) => url.endsWith("/pulls/7/reviews") && method === "POST",
+  ).body.body;
+  assert.match(
+    body,
+    /^## PR Review\n\n> \[!IMPORTANT\]\n> 1 blocking finding and 199 non-blocking findings/,
+  );
+  assert.doesNotMatch(body, /## Blocking|## Non-blocking|Old finding/);
+  assert.match(
+    body,
+    /## Still open from earlier reviews\n\nEarlier reviews left 200 open findings, 1 of them blocking\./,
+  );
 });
