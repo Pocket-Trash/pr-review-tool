@@ -150,6 +150,10 @@ test("visual admission claims before analysis using an isolated App token and fr
   );
   assert.match(workflow, /head-sha:.*needs.admit.outputs.head-sha/);
   assert.match(dispatcher, /REVIEW_APP_SLUG: \$\{\{ inputs.app-slug \}\}/);
+  assert.match(
+    dispatcher,
+    /REVIEW_TRUSTED_BOTS: \$\{\{ inputs.trusted-bots \}\}/,
+  );
 });
 
 test("preflight diagnostics pass the same audit gate before artifact upload", () => {

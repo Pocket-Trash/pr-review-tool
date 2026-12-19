@@ -35,6 +35,11 @@ on:
         required: false
         default: pocket-trash-pr-review
         type: string
+      trusted-bots:
+        description: Bot logins, such as dependabot[bot], allowed to author or push reviewed PRs
+        required: false
+        default: ""
+        type: string
     secrets:
       INFISICAL_GITHUB_IDENTITY_ID:
         required: false
@@ -59,6 +64,7 @@ env:
   # The off switch for code reviews: set to "false" and every review script stops.
   REVIEW_CODE_ENABLED: ${{ inputs.task == 'review' }}
   REVIEW_APP_SLUG: ${{ inputs.app-slug }}
+  REVIEW_TRUSTED_BOTS: ${{ inputs.trusted-bots }}
 
 jobs:
   authorize:

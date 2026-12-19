@@ -7,6 +7,20 @@ import {
   visualAdmissionStamp,
 } from "./comment-controls.mjs";
 
+/**
+ * Parses the caller's trusted bot logins, such as `dependabot[bot]`.
+ * @param value - Logins separated by spaces or commas.
+ * @returns The exact logins.
+ * @throws When an entry is not a `name[bot]` login.
+ */
+export function parseTrustedBots(value = "") {
+  const logins = value.split(/[\s,]+/u).filter(Boolean);
+  for (const login of logins)
+    if (!/^[a-z\d](?:[a-z\d-]*[a-z\d])?\[bot\]$/u.test(login))
+      throw new TypeError(`invalid trusted bot login: ${login}`);
+  return new Set(logins);
+}
+
 function required(value, path) {
   if (value === undefined || value === null || value === "")
     throw new TypeError(`${path} is required`);
@@ -166,7 +180,14 @@ export async function matchesVisualRerun(
 
 // Reviews spend the owner's credentials, so only same-repo PRs to main from writers qualify.
 // Returns the "not eligible" result, or undefined for an internal PR.
-async function ineligibleReview(repository, pull, triggers, token, fetch) {
+async function ineligibleReview(
+  repository,
+  pull,
+  triggers,
+  token,
+  fetch,
+  trustedBots,
+) {
   if (pull.head?.repo?.full_name !== repository)
     return {
       shouldRun: false,
@@ -177,17 +198,22 @@ async function ineligibleReview(repository, pull, triggers, token, fetch) {
       shouldRun: false,
       reason: "not eligible: the PR does not target main",
     };
-  // App bots have no collaborator permission to look up.
-  if (pull.user?.type === "Bot")
+  // App bots have no collaborator permission to look up, so only listed bots pass.
+  const trusted = (user) => user?.type === "Bot" && trustedBots.has(user.login);
+  if (pull.user?.type === "Bot" && !trusted(pull.user))
     return { shouldRun: false, reason: "not eligible: the PR author is a bot" };
-  if (triggers.some((user) => user?.type === "Bot"))
+  if (triggers.some((user) => user?.type === "Bot" && !trusted(user)))
     return { shouldRun: false, reason: "not eligible: the trigger is a bot" };
   if (!token) throw new TypeError("GITHUB_TOKEN is required");
-  const author = required(pull.user?.login, "pull_request.user.login");
+  const author = trusted(pull.user)
+    ? undefined
+    : required(pull.user?.login, "pull_request.user.login");
   const logins = [
     ...new Set([
-      author,
-      ...triggers.map((user) => required(user?.login, "sender.login")),
+      ...(author ? [author] : []),
+      ...triggers
+        .filter((user) => !trusted(user))
+        .map((user) => required(user?.login, "sender.login")),
     ]),
   ];
   const permissions = await Promise.all(
@@ -219,7 +245,12 @@ export async function resolveReviewEvent(
   token,
   fetch = globalThis.fetch,
   task = "review",
-  { appSlug = "pocket-trash-pr-review", runId, runAttempt = "1" } = {},
+  {
+    appSlug = "pocket-trash-pr-review",
+    runId,
+    runAttempt = "1",
+    trustedBots = parseTrustedBots(process.env.REVIEW_TRUSTED_BOTS),
+  } = {},
 ) {
   validateTask(task);
   const admitted = (comment) =>
@@ -235,6 +266,7 @@ export async function resolveReviewEvent(
           [event.sender],
           token,
           fetch,
+          trustedBots,
         )) ?? identity
       );
     if (!identity.shouldRun || task !== "visuals") return identity;
@@ -340,6 +372,7 @@ export async function resolveReviewEvent(
       [],
       token,
       fetch,
+      trustedBots,
     );
     if (ineligible) return ineligible;
   }
