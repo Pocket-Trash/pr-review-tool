@@ -295,8 +295,11 @@ export function validateRun(input) {
   return run;
 }
 
+// Code reviews rate P0 to P2; P0 and P1 block a merge. Combined reviews use other names.
+const tiers = { P0: " (blocking)", P1: " (blocking)", P2: " (non-blocking)" };
+
 export function renderFinding(finding) {
-  return `### ${finding.severity.toUpperCase()}: ${finding.title}\n\n**${finding.file}${finding.line ? `:${finding.line}` : ""}** — ${finding.evidence}\n\nImpact: ${finding.impact}\n\nSmallest fix: ${finding.recommendation}`;
+  return `### ${finding.severity.toUpperCase()}${tiers[finding.severity] ?? ""}: ${finding.title}\n\n**${finding.file}${finding.line ? `:${finding.line}` : ""}** — ${finding.evidence}\n\nImpact: ${finding.impact}\n\nSmallest fix: ${finding.recommendation}`;
 }
 
 export function renderReview(
