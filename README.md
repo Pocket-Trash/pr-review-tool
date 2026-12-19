@@ -59,7 +59,8 @@ Every PR requires a nonempty Changeset for `@pocket-trash/pr-review-tool`.
 ## Releasing
 
 Repositories call this tool at the `current-release` tag, so merging to `main`
-changes nothing until someone promotes a commit. Promote from your terminal:
+changes nothing until someone promotes a commit. Promote from your terminal,
+with the GitHub CLI (`gh`) installed and logged in:
 
 ```sh
 pnpm release                  # the latest main
@@ -73,7 +74,8 @@ can promote, and the workflow moves the tag only when:
 
 - the commit is in `main`'s history;
 - the Test and Dependency security workflows passed on that exact commit;
-- `pnpm security:audit` passes.
+- `pnpm security:audit` passes on the latest `main`. It doesn't re-audit an
+  older commit's lockfile.
 
 Don't move the tag with `git push`: that skips every check. After a release,
 comment `!pockettrash visuals` on an open pull request to check that visuals
