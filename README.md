@@ -55,8 +55,30 @@ additional runtime npm install. Inference still runs in the isolated evidence
 workspace. Skill source commits and existing failure diagnostics are preserved.
 
 Every PR requires a nonempty Changeset for `@pocket-trash/pr-review-tool`.
-Promotion additionally requires passing Test and Dependency security workflows
-for the exact selected main-history commit. No promotion is performed by this
-migration. Roll back implementation through a reviewed revert; keep security
-checks and the lockfile policy in place. Older commits without passing security
-checks cannot be promoted; qualify a revert commit instead.
+
+## Releasing
+
+Repositories call this tool at the `current-release` tag, so merging to `main`
+changes nothing until someone promotes a commit. Promote from your terminal:
+
+```sh
+pnpm release                  # the latest main
+pnpm release --sha <full-sha> # one main-history commit
+```
+
+`pnpm release` starts the "Promote current release" workflow, prints its run
+link and watches it, and exits non-zero if the run fails. You can also start that
+workflow from the Actions tab. Either way, only a repository admin or maintainer
+can promote, and the workflow moves the tag only when:
+
+- the commit is in `main`'s history;
+- the Test and Dependency security workflows passed on that exact commit;
+- `pnpm security:audit` passes.
+
+Don't move the tag with `git push`: that skips every check. After a release,
+comment `!pockettrash visuals` on an open pull request to check that visuals
+still post.
+
+To roll back, merge a reviewed revert to `main` and promote it. An older commit
+can't be promoted unless its own checks passed; keep the security checks and
+lockfile policy in place.
