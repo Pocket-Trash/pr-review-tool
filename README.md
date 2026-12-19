@@ -15,6 +15,43 @@ Claude reviews read the whole repository at the PR's head commit from one archiv
 
 Run `pnpm prompt:sync` every quarter, or when reviews disappoint. It prints what Pullfrog changed in its review prompts since that commit and changes no files. Port the useful parts by hand in a normal PR, then update the file's `Source commit`. Set `GITHUB_TOKEN` if GitHub rate-limits the request.
 
+## Turning on code reviews
+
+A repository turns on code reviews by calling `review.yml` with `task: review`, behind its own switch:
+
+```yaml
+on:
+  pull_request_target:
+    types: [opened, synchronize, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+  id-token: write
+
+jobs:
+  review:
+    if: vars.PR_REVIEW_ENABLED == 'true'
+    uses: Pocket-Trash/pr-review-tool/.github/workflows/review.yml@current-release
+    with:
+      task: review
+      config-path: .github/pr-review.json
+      app-id: "<App ID>"
+      app-slug: <App slug>
+      infisical-project-id: <project ID>
+      infisical-environment: prod
+      infisical-path: /
+    secrets:
+      INFISICAL_GITHUB_IDENTITY_ID: ${{ secrets.INFISICAL_REVIEW_IDENTITY_ID }}
+      INFISICAL_DOMAIN: ${{ secrets.INFISICAL_DOMAIN }}
+      INFISICAL_OIDC_AUDIENCE: ${{ secrets.INFISICAL_OIDC_AUDIENCE }}
+```
+
+The review config sets `"provider": "claude"`. The Infisical path must hold `CLAUDE_CODE_OAUTH_TOKEN` for Claude and `PR_REVIEW_APP_PRIVATE_KEY` for the App; without the App key the run fails before it posts anything, and without the Claude token it posts a failed check. Reviews run on internal PRs to `main` whose author and trigger have write access. A person with write access can comment `!pockettrash review` to run one again.
+
 ## Published reviews
 
 A code review posts two things through the GitHub App. A pull request review holds the findings: P0 and P1 findings appear as inline comments on the lines they name. The review's summary opens with the verdict, then lists every P2 finding, plus any P0 or P1 finding with no line or a line outside the diff. The review is always a plain comment, so it never approves and never blocks a merge. The App's status comment keeps the overview, changed areas, coverage gaps and run details. It is updated only after the review posts, so a failed review leaves the last one in place. Each run posts a new review.
