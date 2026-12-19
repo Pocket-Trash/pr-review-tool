@@ -261,6 +261,7 @@ function mockPublication(
         },
       });
     }
+    if (/\/pulls\/7\/reviews\/\d+\/dismissals$/.test(url)) return response({});
     if (/\/pulls\/7\/comments\/\d+\/replies$/.test(url))
       return response({ id: 1 });
     if (url.endsWith("/pulls/7/reviews"))
@@ -706,11 +707,11 @@ test("P0 and P1 findings go inline; a bad or missing line and every P2 go to a s
   assert.doesNotMatch(comment.body.body, /Inline bug|Removed line|Minor note/);
 });
 
-test("a review with no findings still posts its verdict and never approves", async () => {
+test("a review with no findings posts its verdict and approves", async () => {
   const mock = mockPublication();
   await publishReview({ ...publishOptions, fetch: mock.fetch });
   const post = mock.calls.find(({ url }) => url.endsWith("/pulls/7/reviews"));
-  assert.equal(post.body.event, "COMMENT");
+  assert.equal(post.body.event, "APPROVE");
   assert.deepEqual(post.body.comments, []);
   assert.ok(
     post.body.body.startsWith(
@@ -720,7 +721,7 @@ test("a review with no findings still posts its verdict and never approves", asy
   assert.ok(!mock.calls.some(({ url }) => url.includes("/pulls/7/files")));
 });
 
-test("a review with only P2 findings says nothing blocks", async () => {
+test("a review with only P2 findings says nothing blocks and approves", async () => {
   const mock = mockPublication();
   await publishReview({
     ...publishOptions,
@@ -737,6 +738,7 @@ test("a review with only P2 findings says nothing blocks", async () => {
     fetch: mock.fetch,
   });
   const post = mock.calls.find(({ url }) => url.endsWith("/pulls/7/reviews"));
+  assert.equal(post.body.event, "APPROVE");
   assert.ok(
     post.body.body.startsWith(
       "## PR Review\n\n> ℹ️ No blocking issues — 2 non-blocking findings (2 P2).",
@@ -744,6 +746,97 @@ test("a review with only P2 findings says nothing blocks", async () => {
   );
   assert.doesNotMatch(post.body.body, /## Blocking/);
   assert.match(post.body.body, /## Non-blocking\n\n### P2 \(non-blocking\)/);
+});
+
+test("past every state limit, the saved state keeps the open blockers", async () => {
+  const bot = { login: "pockettrash[bot]", type: "Bot" };
+  // Enough carried P2 findings that even their shortened titles overflow.
+  const carried = Array.from({ length: 100 }, (_, index) => ({
+    id: `99.1-${index}`,
+    severity: "P2",
+    title: `Old finding ${index}`,
+    file: "src/old.mjs",
+    inline: false,
+  }));
+  const mock = mockPublication("99:1", run.reviewedSha, [], 200, {
+    reviews: [
+      {
+        user: bot,
+        body: encodeReviewState({
+          reviewedSha: "a".repeat(40),
+          runId: "99",
+          findings: carried,
+        }),
+      },
+    ],
+  });
+  await publishReview({
+    ...publishOptions,
+    artifact: {
+      ...artifact,
+      comparison: { baseline: "a".repeat(40), status: "incremental" },
+      review: {
+        ...review,
+        findings: [
+          finding("P1", "Blocker", "src/a.mjs"),
+          {
+            ...finding("P2", "Long", "src/b.mjs"),
+            evidence: "x".repeat(58_000),
+          },
+        ],
+      },
+    },
+    fetch: mock.fetch,
+  });
+  const post = mock.calls.find(
+    ({ url, method }) => url.endsWith("/pulls/7/reviews") && method === "POST",
+  );
+  assert.equal(post.body.event, "COMMENT");
+  const state = latestReviewState(
+    [{ user: bot, body: post.body.body }],
+    "pockettrash",
+  );
+  assert.deepEqual(
+    state.findings.map(({ severity, title }) => ({ severity, title })),
+    [{ severity: "P1", title: "" }],
+  );
+});
+
+test("a blocked review dismisses only the App's earlier approvals", async () => {
+  const reviews = [
+    {
+      id: 41,
+      state: "APPROVED",
+      user: { login: "pockettrash[bot]", type: "Bot" },
+    },
+    {
+      id: 42,
+      state: "COMMENTED",
+      user: { login: "pockettrash[bot]", type: "Bot" },
+    },
+    {
+      id: 43,
+      state: "APPROVED",
+      user: { login: "pullfrog[bot]", type: "Bot" },
+    },
+    { id: 44, state: "APPROVED", user: { login: "roy", type: "User" } },
+  ];
+  const publish = async (findings) => {
+    const mock = mockPublication("99:1", run.reviewedSha, [], 200, { reviews });
+    await publishReview({
+      ...publishOptions,
+      artifact: { ...artifact, review: { ...review, findings } },
+      fetch: mock.fetch,
+    });
+    return mock.calls.filter(({ method }) => method === "PUT");
+  };
+  const dismissals = await publish([finding("P1", "Blocker", "src/a.mjs")]);
+  assert.deepEqual(
+    dismissals.map(({ url }) => url.split("/pulls/7/")[1]),
+    ["reviews/41/dismissals"],
+  );
+  assert.equal(dismissals[0].body.event, "DISMISS");
+  assert.deepEqual(await publish([finding("P2", "Minor", "src/a.mjs")]), []);
 });
 
 test("a rejected review leaves the previous status comment, so findings are never lost", async () => {
@@ -839,6 +932,8 @@ test("a re-review carries open findings forward and tidies only untouched fixed 
       ({ url, method }) =>
         url.endsWith("/pulls/7/reviews") && method === "POST",
     );
+    // A carried P1 still blocks, though this run found nothing new.
+    assert.equal(post.body.event, "COMMENT");
     assert.match(
       post.body.body,
       /^## PR Review\n\n> \[!IMPORTANT\]\n> 1 blocking finding and 1 non-blocking finding \(1 P1, 1 P2\)\./,
