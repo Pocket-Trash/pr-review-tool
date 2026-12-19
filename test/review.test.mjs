@@ -161,7 +161,10 @@ test("code review findings use P0, P1 and P2, and may have no line", async () =>
     review([{ ...lineless, severity: "P2" }]),
     await json("run.valid.json"),
   );
-  assert.match(markdown, /### P2: Lost update\n\n\*\*src\/queue\.ts\*\* — /);
+  assert.match(
+    markdown,
+    /### P2 \(non-blocking\): Lost update\n\n\*\*src\/queue\.ts\*\* — /,
+  );
 });
 
 test("review configs may list trusted rule files from the base branch", async () => {

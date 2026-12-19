@@ -96,8 +96,13 @@ function sanitizeReview(review) {
   };
 }
 
+// P0 and P1 block a merge; P2 does not.
+const blocks = ({ severity }) => severity !== "P2";
+const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+// The opening callout, in Pullfrog's format so both reviews read the same way.
 function verdict(findings) {
-  if (!findings.length) return "**Verdict: no findings.**";
+  if (!findings.length) return "> ✅ No new issues found.";
   const counts = ["P0", "P1", "P2"]
     .map((severity) => [
       severity,
@@ -106,10 +111,24 @@ function verdict(findings) {
     .filter(([, count]) => count)
     .map(([severity, count]) => `${count} ${severity}`)
     .join(", ");
-  return `**Verdict: ${findings.some(({ severity }) => severity !== "P2") ? "changes recommended" : "no blocking findings"}** (${counts}).`;
+  const blocking = findings.filter(blocks).length;
+  const nonBlocking = plural(
+    findings.length - blocking,
+    "non-blocking finding",
+  );
+  // Pullfrog marks a P0 as a caution and any other blocker as important.
+  const alert = findings.some(({ severity }) => severity === "P0")
+    ? "CAUTION"
+    : "IMPORTANT";
+  return blocking
+    ? `> [!${alert}]\n> ${plural(blocking, "blocking finding")} and ${nonBlocking} (${counts}).`
+    : `> ℹ️ No blocking issues — ${nonBlocking} (${counts}).`;
 }
 
 const bySeverity = (a, b) => a.severity.localeCompare(b.severity);
+
+const carriedLine = ({ severity, title, file, line }) =>
+  `- ${severity}: ${sanitizePublishedText(title)} (${sanitizePublishedText(file)}${line ? `:${line}` : ""})`;
 
 function scope(comparison) {
   if (!comparison) return "";
@@ -133,23 +152,31 @@ function reviewSummary({
   comparison,
   reviewedSha,
 }) {
+  // Inline findings are not listed here, so a group can hold only carried ones.
+  const group = (heading, inGroup) => {
+    const shown = listed.filter(inGroup);
+    const old = carriedCount ? [] : carried.filter(inGroup).sort(bySeverity);
+    return (
+      (shown.length || old.length) &&
+      [
+        `## ${heading}`,
+        ...shown.map(renderFinding),
+        old.length &&
+          `### Still open from earlier reviews\n\n${old.map(carriedLine).join("\n")}`,
+      ]
+        .filter(Boolean)
+        .join("\n\n")
+    );
+  };
   return [
     "## PR Review",
     verdict([...findings, ...carried]),
     scope(comparison),
-    ...listed.map(renderFinding),
+    group("Blocking", blocks),
+    group("Non-blocking", (finding) => !blocks(finding)),
     carried.length &&
       carriedCount &&
-      `### Still open from earlier reviews\n\n${carried.length} findings from earlier reviews are still open.`,
-    carried.length &&
-      !carriedCount &&
-      `### Still open from earlier reviews\n\n${[...carried]
-        .sort(bySeverity)
-        .map(
-          ({ severity, title, file, line }) =>
-            `- ${severity}: ${sanitizePublishedText(title)} (${sanitizePublishedText(file)}${line ? `:${line}` : ""})`,
-        )
-        .join("\n")}`,
+      `## Still open from earlier reviews\n\nEarlier reviews left ${plural(carried.length, "open finding")}, ${carried.filter(blocks).length} of them blocking.`,
     `Reviewed commit: ${reviewedSha}`,
   ]
     .filter(Boolean)

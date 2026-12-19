@@ -653,7 +653,7 @@ const finding = (severity, title, file, line) => ({
   recommendation: `${title} fix`,
 });
 
-test("P0 and P1 findings go inline; a bad or missing line and every P2 go to a summary that opens with the verdict", async () => {
+test("P0 and P1 findings go inline; a bad or missing line and every P2 go to a summary that opens with the verdict and groups findings by whether they block", async () => {
   const mock = mockPublication("99:1", run.reviewedSha, [
     {
       filename: "src/a.mjs",
@@ -686,23 +686,23 @@ test("P0 and P1 findings go inline; a bad or missing line and every P2 go to a s
   );
   assert.match(
     post.body.comments[0].body,
-    /P1: Inline bug[\s\S]*Inline bug fix/,
+    /### P1 \(blocking\): Inline bug[\s\S]*Inline bug fix/,
   );
   assert.ok(
     post.body.body.startsWith(
-      "## PR Review\n\n**Verdict: changes recommended** (1 P0, 2 P1, 1 P2).",
+      "## PR Review\n\n> [!CAUTION]\n> 3 blocking findings and 1 non-blocking finding (1 P0, 2 P1, 1 P2).",
     ),
   );
   assert.match(
     post.body.body,
-    /P0: Removed line[\s\S]*P1: Missing test[\s\S]*P2: Minor note/,
+    /## Blocking\n\n### P0 \(blocking\): Removed line[\s\S]*### P1 \(blocking\): Missing test[\s\S]*## Non-blocking\n\n### P2 \(non-blocking\): Minor note/,
   );
   assert.doesNotMatch(post.body.body, /Inline bug/);
   const comment = mock.calls.find(
     ({ url, method }) =>
       url.endsWith("/issues/comments/22") && method === "PATCH",
   );
-  assert.match(comment.body.body, /Verdict: changes recommended/);
+  assert.match(comment.body.body, /\[!CAUTION\]\n> 3 blocking findings/);
   assert.doesNotMatch(comment.body.body, /Inline bug|Removed line|Minor note/);
 });
 
@@ -714,10 +714,36 @@ test("a review with no findings still posts its verdict and never approves", asy
   assert.deepEqual(post.body.comments, []);
   assert.ok(
     post.body.body.startsWith(
-      `## PR Review\n\n**Verdict: no findings.**\n\nReviewed commit: ${run.reviewedSha}`,
+      `## PR Review\n\n> ✅ No new issues found.\n\nReviewed commit: ${run.reviewedSha}`,
     ),
   );
   assert.ok(!mock.calls.some(({ url }) => url.includes("/pulls/7/files")));
+});
+
+test("a review with only P2 findings says nothing blocks", async () => {
+  const mock = mockPublication();
+  await publishReview({
+    ...publishOptions,
+    artifact: {
+      ...artifact,
+      review: {
+        ...review,
+        findings: [
+          finding("P2", "Minor note", "src/a.mjs", 2),
+          finding("P2", "Other note", "src/b.mjs"),
+        ],
+      },
+    },
+    fetch: mock.fetch,
+  });
+  const post = mock.calls.find(({ url }) => url.endsWith("/pulls/7/reviews"));
+  assert.ok(
+    post.body.body.startsWith(
+      "## PR Review\n\n> ℹ️ No blocking issues — 2 non-blocking findings (2 P2).",
+    ),
+  );
+  assert.doesNotMatch(post.body.body, /## Blocking/);
+  assert.match(post.body.body, /## Non-blocking\n\n### P2 \(non-blocking\)/);
 });
 
 test("a rejected review leaves the previous status comment, so findings are never lost", async () => {
@@ -815,12 +841,12 @@ test("a re-review carries open findings forward and tidies only untouched fixed 
     );
     assert.match(
       post.body.body,
-      /^## PR Review\n\n\*\*Verdict: changes recommended\*\* \(1 P1, 1 P2\)\./,
+      /^## PR Review\n\n> \[!IMPORTANT\]\n> 1 blocking finding and 1 non-blocking finding \(1 P1, 1 P2\)\./,
     );
     assert.match(post.body.body, scope);
     assert.match(
       post.body.body,
-      /Still open from earlier reviews[\s\S]*P1: Old bug[\s\S]*P2: Old minor/,
+      /## Blocking\n\n### Still open from earlier reviews\n\n- P1: Old bug[\s\S]*## Non-blocking\n\n### Still open from earlier reviews\n\n- P2: Old minor/,
     );
     assert.doesNotMatch(post.body.body, /Fixed bug|Fixed minor|Discussed bug/);
     // The status comment agrees with the review.
@@ -830,7 +856,7 @@ test("a re-review carries open findings forward and tidies only untouched fixed 
     );
     assert.match(
       status.body.body,
-      /Verdict: changes recommended\*\* \(1 P1, 1 P2\)/,
+      /1 blocking finding and 1 non-blocking finding \(1 P1, 1 P2\)/,
     );
     const graphql = mock.calls.filter(({ url }) => url.endsWith("/graphql"));
     const resolves = graphql.filter(({ body }) =>
@@ -992,10 +1018,7 @@ test("a finding whose thread a person resolved no longer carries forward", async
   const post = mock.calls.find(
     ({ url, method }) => url.endsWith("/pulls/7/reviews") && method === "POST",
   );
-  assert.match(
-    post.body.body,
-    /^## PR Review\n\n\*\*Verdict: no findings\.\*\*/,
-  );
+  assert.match(post.body.body, /^## PR Review\n\n> ✅ No new issues found\./);
   assert.doesNotMatch(post.body.body, /Disputed/);
 });
 
@@ -1032,4 +1055,47 @@ test("a publish retry skips the state its own run wrote, and no comparison means
   assert.doesNotMatch(retried, /Same run/);
   // Claude never saw the earlier findings, so carrying them would repeat them.
   assert.doesNotMatch(await post(null), /Still open from earlier reviews/);
+});
+
+test("past the body limit, carried findings become a count outside both groups", async () => {
+  const bot = { login: "pockettrash[bot]", type: "Bot" };
+  const findings = Array.from({ length: 200 }, (_, index) => ({
+    id: `99.1-${index}`,
+    severity: index ? "P2" : "P1",
+    title: `Old finding ${index} ${"x".repeat(300)}`,
+    file: "a",
+    inline: false,
+  }));
+  const mock = mockPublication("99:1", run.reviewedSha, [], 200, {
+    reviews: [
+      {
+        user: bot,
+        body: encodeReviewState({
+          reviewedSha: "a".repeat(40),
+          runId: "99",
+          findings,
+        }),
+      },
+    ],
+  });
+  await publishReview({
+    ...publishOptions,
+    artifact: {
+      ...artifact,
+      comparison: { baseline: "a".repeat(40), status: "incremental" },
+    },
+    fetch: mock.fetch,
+  });
+  const body = mock.calls.find(
+    ({ url, method }) => url.endsWith("/pulls/7/reviews") && method === "POST",
+  ).body.body;
+  assert.match(
+    body,
+    /^## PR Review\n\n> \[!IMPORTANT\]\n> 1 blocking finding and 199 non-blocking findings/,
+  );
+  assert.doesNotMatch(body, /## Blocking|## Non-blocking|Old finding/);
+  assert.match(
+    body,
+    /## Still open from earlier reviews\n\nEarlier reviews left 200 open findings, 1 of them blocking\./,
+  );
 });
