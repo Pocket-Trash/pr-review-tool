@@ -290,11 +290,15 @@ export function validateRun(input) {
   return run;
 }
 
+export function renderFinding(finding) {
+  return `### ${finding.severity.toUpperCase()}: ${finding.title}\n\n**${finding.file}${finding.line ? `:${finding.line}` : ""}** — ${finding.evidence}\n\nImpact: ${finding.impact}\n\nSmallest fix: ${finding.recommendation}`;
+}
+
 export function renderReview(
   configInput,
   reviewInput,
   runInput,
-  { evidenceUrl } = {},
+  { evidenceUrl, findingsText } = {},
 ) {
   const config = validateConfig(configInput);
   const visualOnly = config.task === "visuals";
@@ -307,14 +311,11 @@ export function renderReview(
   const run = validateRun(runInput);
   const findings = visualOnly
     ? ""
-    : review.findings.length
-      ? review.findings
-          .map(
-            (finding) =>
-              `### ${finding.severity.toUpperCase()}: ${finding.title}\n\n**${finding.file}${finding.line ? `:${finding.line}` : ""}** — ${finding.evidence}\n\nImpact: ${finding.impact}\n\nSmallest fix: ${finding.recommendation}`,
-          )
-          .join("\n\n")
-      : "No findings found in the supplied diff.";
+    : findingsText
+      ? findingsText
+      : review.findings.length
+        ? review.findings.map(renderFinding).join("\n\n")
+        : "No findings found in the supplied diff.";
   const diagrams = reviewOnly
     ? ""
     : review.diagrams.length

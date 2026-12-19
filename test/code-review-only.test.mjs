@@ -184,7 +184,11 @@ test("review-only publication is strict, sanitized and visually independent", as
   }
 });
 
-function mockPublication(previous = "99:1", headSha = run.reviewedSha) {
+function mockPublication(
+  previous = "99:1",
+  headSha = run.reviewedSha,
+  files = [],
+) {
   const calls = [];
   const response = (body) => new Response(JSON.stringify(body));
   const fetch = async (url, options = {}) => {
@@ -224,6 +228,8 @@ function mockPublication(previous = "99:1", headSha = run.reviewedSha) {
           body: `${COMMENT_MARKER}\n<!-- pockettrash:pr-review-run ${previous} -->`,
         },
       ]);
+    if (url.includes("/pulls/7/files?")) return response(files);
+    if (url.endsWith("/pulls/7/reviews")) return response({ id: 31 });
     if (url.endsWith("/check-runs/11")) return response({ id: 11 });
     if (url.endsWith("/issues/comments/22")) return response({ id: 22 });
     throw new Error(`unexpected request: ${url}`);
@@ -278,6 +284,7 @@ test("review-only failure cannot publish a visual artifact into either visual or
   });
   assert.equal(output.conclusion, "failure");
   assert.match(output.body, /## PR Review[\s\S]*artifact validation failed/);
+  assert.ok(!mock.calls.some(({ url }) => url.includes("/pulls/7/reviews")));
   assert.doesNotMatch(output.body, /The supplied source stages/);
 });
 
@@ -597,4 +604,77 @@ globalThis.fetch = async (url) => {
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+const finding = (severity, title, file, line) => ({
+  severity,
+  title,
+  file,
+  ...(line ? { line } : {}),
+  evidence: `${title} evidence`,
+  impact: `${title} impact`,
+  recommendation: `${title} fix`,
+});
+
+test("P0 and P1 findings go inline; a bad or missing line and every P2 go to a summary that opens with the verdict", async () => {
+  const mock = mockPublication("99:1", run.reviewedSha, [
+    {
+      filename: "src/a.mjs",
+      patch: "@@ -1,2 +1,3 @@\n line one\n-old\n+new two\n+new three",
+    },
+  ]);
+  await publishReview({
+    ...publishOptions,
+    artifact: {
+      ...artifact,
+      review: {
+        ...review,
+        findings: [
+          finding("P2", "Minor note", "src/a.mjs", 2),
+          finding("P1", "Inline bug", "src/a.mjs", 3),
+          finding("P0", "Removed line", "src/a.mjs", 99),
+          finding("P1", "Missing test", "src/b.mjs"),
+        ],
+      },
+    },
+    fetch: mock.fetch,
+  });
+  const post = mock.calls.find(({ url }) => url.endsWith("/pulls/7/reviews"));
+  assert.equal(post.method, "POST");
+  assert.equal(post.body.event, "COMMENT");
+  assert.equal(post.body.commit_id, run.reviewedSha);
+  assert.deepEqual(
+    post.body.comments.map(({ path, line, side }) => ({ path, line, side })),
+    [{ path: "src/a.mjs", line: 3, side: "RIGHT" }],
+  );
+  assert.match(
+    post.body.comments[0].body,
+    /P1: Inline bug[\s\S]*Inline bug fix/,
+  );
+  assert.ok(
+    post.body.body.startsWith(
+      "## PR Review\n\n**Verdict: changes recommended** (1 P0, 2 P1, 1 P2).",
+    ),
+  );
+  assert.match(
+    post.body.body,
+    /P0: Removed line[\s\S]*P1: Missing test[\s\S]*P2: Minor note/,
+  );
+  assert.doesNotMatch(post.body.body, /Inline bug/);
+  const comment = mock.calls.find(
+    ({ url, method }) =>
+      url.endsWith("/issues/comments/22") && method === "PATCH",
+  );
+  assert.match(comment.body.body, /Verdict: changes recommended/);
+  assert.doesNotMatch(comment.body.body, /Inline bug|Removed line|Minor note/);
+});
+
+test("a review with no findings still posts its verdict and never approves", async () => {
+  const mock = mockPublication();
+  await publishReview({ ...publishOptions, fetch: mock.fetch });
+  const post = mock.calls.find(({ url }) => url.endsWith("/pulls/7/reviews"));
+  assert.equal(post.body.event, "COMMENT");
+  assert.deepEqual(post.body.comments, []);
+  assert.equal(post.body.body, "## PR Review\n\n**Verdict: no findings.**");
+  assert.ok(!mock.calls.some(({ url }) => url.includes("/pulls/7/files")));
 });

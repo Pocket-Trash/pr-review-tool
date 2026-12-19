@@ -1,5 +1,6 @@
 import { missingSchemaChanges } from "./visual-validation.mjs";
 import {
+  renderFinding,
   renderReview,
   validateConfig,
   validateReview,
@@ -40,14 +41,20 @@ const conclusions = new Set([
 ]);
 
 export function sanitizePublishedText(value) {
-  return String(value)
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
-    .replace(/<!--([\s\S]*?)-->/g, "&lt;!--$1--&gt;")
-    .replace(/<\/?[a-z][^>]*>/gi, (tag) =>
-      tag.replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
-    )
-    .replace(/\]\(\s*(?:javascript|data):/gi, "](blocked:")
-    .replace(/@(?!\u200b)(?=[\w-])/g, "@\u200b");
+  return (
+    String(value)
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+      .replace(/<!--([\s\S]*?)-->/g, "&lt;!--$1--&gt;")
+      .replace(/<\/?[a-z][^>]*>/gi, (tag) =>
+        tag.replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
+      )
+      // Images load on view and links on click, so either can send code out.
+      .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1")
+      .replace(/^ {0,3}\[[^\]]+\]:.*$/gm, "")
+      .replace(/\b(https?|ftp):\/\//gi, "$1:\u200b//")
+      .replace(/\bwww\./gi, "www\u200b.")
+      .replace(/@(?!\u200b)(?=[\w-])/g, "@\u200b")
+  );
 }
 
 function sanitizeReview(review) {
@@ -81,6 +88,35 @@ function sanitizeReview(review) {
     })),
     coverageGaps: review.coverageGaps.map(sanitizePublishedText),
   };
+}
+
+function verdict(findings) {
+  if (!findings.length) return "**Verdict: no findings.**";
+  const counts = ["P0", "P1", "P2"]
+    .map((severity) => [
+      severity,
+      findings.filter((finding) => finding.severity === severity).length,
+    ])
+    .filter(([, count]) => count)
+    .map(([severity, count]) => `${count} ${severity}`)
+    .join(", ");
+  return `**Verdict: ${findings.some(({ severity }) => severity !== "P2") ? "changes recommended" : "no blocking findings"}** (${counts}).`;
+}
+
+function reviewSummary(findings, listed) {
+  return `## PR Review\n\n${verdict(findings)}${listed.map((finding) => `\n\n${renderFinding(finding)}`).join("")}`;
+}
+
+// Right-side lines of a diff patch: the only lines a review comment can name.
+function commentableLines(patch = "") {
+  const lines = new Set();
+  let line = 0;
+  for (const text of patch.split("\n")) {
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(text);
+    if (hunk) line = Number(hunk[1]);
+    else if (text[0] === "+" || text[0] === " ") lines.add(line++);
+  }
+  return lines;
 }
 
 function operationalBody(
@@ -159,6 +195,7 @@ export async function preparePublication(artifact, fallback = {}) {
       ? fallback.conclusion
       : "failure";
   let content;
+  let findings;
   if (conclusion === "success") {
     const config = validateConfig(artifact.config);
     const sanitized = sanitizeReview(
@@ -196,6 +233,12 @@ export async function preparePublication(artifact, fallback = {}) {
         ),
       };
     const run = validateRun(artifact.run);
+    if (reviewOnly)
+      // The review posts the findings; path keeps the raw file name to match the diff.
+      findings = review.findings.map((finding, index) => ({
+        ...finding,
+        path: artifact.review.findings[index].file,
+      }));
     content = renderReview(
       config,
       review,
@@ -204,7 +247,12 @@ export async function preparePublication(artifact, fallback = {}) {
         selectedSkills: run.selectedSkills.map(sanitizePublishedText),
         skillOverrides: run.skillOverrides.map(sanitizePublishedText),
       },
-      { evidenceUrl: fallback.runUrl },
+      {
+        evidenceUrl: fallback.runUrl,
+        findingsText:
+          findings &&
+          `${verdict(findings)}${findings.length ? "\n\nThe findings are in this pull request's review." : ""}`,
+      },
     );
   } else {
     content = operationalBody(
@@ -219,7 +267,10 @@ export async function preparePublication(artifact, fallback = {}) {
   }
   const prefix = `${marker}\n${stamp}`;
   let body = withVisualRerun(`${prefix}${content}`, task);
-  if (body.length > COMMENT_LIMIT) {
+  if (
+    body.length > COMMENT_LIMIT ||
+    (findings && reviewSummary(findings, findings).length > COMMENT_LIMIT)
+  ) {
     body = withVisualRerun(
       `${prefix}${operationalBody(
         "failure",
@@ -234,7 +285,7 @@ export async function preparePublication(artifact, fallback = {}) {
     );
     return { body, conclusion: "failure" };
   }
-  return { body, conclusion };
+  return { body, conclusion, ...(findings ? { findings } : {}) };
 }
 
 export async function publishReview({
@@ -387,6 +438,21 @@ export async function publishReview({
       });
 
   try {
+    const { findings } = publication;
+    const lines = new Map();
+    if (findings?.some(({ severity, line }) => severity !== "P2" && line))
+      for (let page = 1; ; page += 1) {
+        const batch = await request(
+          `/repos/${owner}/${repo}/pulls/${pullNumber}/files?per_page=100&page=${page}`,
+        );
+        for (const file of batch)
+          lines.set(file.filename, commentableLines(file.patch));
+        if (batch.length < 100) break;
+      }
+    const inline = (findings || []).filter(
+      ({ severity, path, line }) =>
+        severity !== "P2" && lines.get(path)?.has(line),
+    );
     if (existingComment)
       await request(
         `/repos/${owner}/${repo}/issues/comments/${existingComment.id}`,
@@ -396,6 +462,27 @@ export async function publishReview({
       await request(`/repos/${owner}/${repo}/issues/${pullNumber}/comments`, {
         method: "POST",
         body: JSON.stringify({ body: publication.body }),
+      });
+    if (findings)
+      // An advisory COMMENT review: it never approves or requests changes.
+      await request(`/repos/${owner}/${repo}/pulls/${pullNumber}/reviews`, {
+        method: "POST",
+        body: JSON.stringify({
+          commit_id: expectedHeadSha,
+          event: "COMMENT",
+          body: reviewSummary(
+            findings,
+            findings
+              .filter((finding) => !inline.includes(finding))
+              .sort((a, b) => a.severity.localeCompare(b.severity)),
+          ),
+          comments: inline.map((finding) => ({
+            path: finding.path,
+            line: finding.line,
+            side: "RIGHT",
+            body: renderFinding(finding),
+          })),
+        }),
       });
     await request(`/repos/${owner}/${repo}/check-runs/${check.id}`, {
       method: "PATCH",
