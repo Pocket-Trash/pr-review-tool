@@ -18,6 +18,7 @@ import {
 } from "./intake.mjs";
 import { runClaudeReview } from "./claude.mjs";
 import { downloadRepository, loadTrustedRules } from "./repository.mjs";
+import { prepareReReview } from "./review-state.mjs";
 import { runRestrictedReview } from "./opencode.mjs";
 import {
   renderReview,
@@ -276,6 +277,7 @@ try {
   );
   let trustedRules = "";
   let repositoryOmissions = [];
+  let reReview = { comparison: null, prompt: "" };
   if (context.config.provider === "claude") {
     // The whole repo at the PR head, as plain files with instruction files removed.
     const repository = await downloadRepository(
@@ -290,6 +292,13 @@ try {
       context.config.rules ?? [],
       process.env.GITHUB_TOKEN,
     );
+    if (context.config.task === "review")
+      reReview = await prepareReReview({
+        identity,
+        token: process.env.GITHUB_TOKEN,
+        appSlug: process.env.REVIEW_APP_SLUG,
+        workspace,
+      });
   }
   await writeFile(
     join(workspace, "pull-request.json"),
@@ -323,7 +332,7 @@ try {
     const result = await runClaudeReview({
       token: process.env.CLAUDE_CODE_OAUTH_TOKEN,
       model: context.config.model,
-      prompt: [context.config.prompt, trustedRules]
+      prompt: [context.config.prompt, trustedRules, reReview.prompt]
         .filter(Boolean)
         .join("\n\n"),
       workspace,
@@ -400,6 +409,7 @@ try {
         context.config.task === "visuals" ? requestedVisuals : undefined,
       visualValidation,
       run,
+      comparison: reReview.comparison,
       selectedSkills: run.selectedSkills,
       omissions: prepared.omissions,
       diagnostics: [

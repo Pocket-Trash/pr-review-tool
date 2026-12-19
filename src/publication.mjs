@@ -13,6 +13,11 @@ import {
 import { sanitizeVisuals, missingRequiredVisuals } from "./visuals.mjs";
 import { githubRequestError } from "./events.mjs";
 import {
+  encodeReviewState,
+  findingMarker,
+  latestReviewState,
+} from "./review-state.mjs";
+import {
   COMMENT_MARKER,
   VISUAL_COMMENT_MARKER,
   findOwnedMarkerComment,
@@ -104,9 +109,71 @@ function verdict(findings) {
   return `**Verdict: ${findings.some(({ severity }) => severity !== "P2") ? "changes recommended" : "no blocking findings"}** (${counts}).`;
 }
 
-function reviewSummary(findings, listed, reviewedSha) {
-  return `## PR Review\n\n${verdict(findings)}${listed.map((finding) => `\n\n${renderFinding(finding)}`).join("")}\n\nReviewed commit: ${reviewedSha}`;
+const bySeverity = (a, b) => a.severity.localeCompare(b.severity);
+
+function scope(comparison) {
+  if (!comparison) return "";
+  const { baseline, status } = comparison;
+  return {
+    incremental: `This review covers the changes since ${baseline}.`,
+    unchanged: `Nothing changed since the last review of ${baseline}, apart from any rebase.`,
+    full: `Comparing with the last review (${baseline}) failed, so this review covers the whole PR.`,
+  }[status];
 }
+
+function reviewSummary({
+  findings,
+  listed,
+  carried = [],
+  comparison,
+  reviewedSha,
+}) {
+  return [
+    "## PR Review",
+    verdict([...findings, ...carried]),
+    scope(comparison),
+    ...listed.map(renderFinding),
+    carried.length &&
+      `### Still open from earlier reviews\n\n${[...carried]
+        .sort(bySeverity)
+        .map(
+          ({ severity, title, file, line }) =>
+            `- ${severity}: ${sanitizePublishedText(title)} (${sanitizePublishedText(file)}${line ? `:${line}` : ""})`,
+        )
+        .join("\n")}`,
+    `Reviewed commit: ${reviewedSha}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function validComparison(comparison) {
+  if (comparison == null) return null;
+  if (
+    !/^[0-9a-f]{40}$/.test(comparison.baseline) ||
+    !["incremental", "unchanged", "full"].includes(comparison.status)
+  )
+    throw new TypeError("artifact comparison is invalid");
+  return { baseline: comparison.baseline, status: comparison.status };
+}
+
+const THREADS = `query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id
+          isResolved
+          comments(first: 100) { nodes { databaseId body author { __typename login } } }
+        }
+      }
+    }
+  }
+}`;
+const RESOLVE = `mutation($threadId: ID!) {
+  resolveReviewThread(input: { threadId: $threadId }) { thread { id } }
+}`;
 
 // Right-side lines of a diff patch: the only lines a review comment can name.
 function commentableLines(patch = "") {
@@ -197,6 +264,8 @@ export async function preparePublication(artifact, fallback = {}) {
       : "failure";
   let content;
   let findings;
+  let fixedFindings;
+  let comparison;
   if (conclusion === "success") {
     const config = validateConfig(artifact.config);
     const sanitized = sanitizeReview(
@@ -234,12 +303,16 @@ export async function preparePublication(artifact, fallback = {}) {
         ),
       };
     const run = validateRun(artifact.run);
-    if (reviewOnly)
+    if (reviewOnly) {
       // The review posts the findings; path keeps the raw file name to match the diff.
       findings = review.findings.map((finding, index) => ({
         ...finding,
+        id: `${run.reviewedSha.slice(0, 7)}-${index}`,
         path: artifact.review.findings[index].file,
       }));
+      fixedFindings = artifact.review.fixedFindings ?? [];
+      comparison = validComparison(artifact.comparison);
+    }
     content = renderReview(
       config,
       review,
@@ -271,8 +344,12 @@ export async function preparePublication(artifact, fallback = {}) {
   if (
     body.length > COMMENT_LIMIT ||
     (findings &&
-      reviewSummary(findings, findings, fallback.reviewedSha).length >
-        COMMENT_LIMIT)
+      reviewSummary({
+        findings,
+        listed: findings,
+        comparison,
+        reviewedSha: fallback.reviewedSha,
+      }).length > COMMENT_LIMIT)
   ) {
     body = withVisualRerun(
       `${prefix}${operationalBody(
@@ -288,7 +365,11 @@ export async function preparePublication(artifact, fallback = {}) {
     );
     return { body, conclusion: "failure" };
   }
-  return { body, conclusion, ...(findings ? { findings } : {}) };
+  return {
+    body,
+    conclusion,
+    ...(findings ? { findings, fixedFindings, comparison } : {}),
+  };
 }
 
 export async function publishReview({
@@ -441,7 +522,23 @@ export async function publishReview({
       });
 
   try {
-    const { findings } = publication;
+    const { findings, fixedFindings = [], comparison } = publication;
+    // The App's last review, if this run compared against it.
+    let previous = null;
+    if (findings && comparison) {
+      const reviews = [];
+      for (let page = 1; ; page += 1) {
+        const batch = await request(
+          `/repos/${owner}/${repo}/pulls/${pullNumber}/reviews?per_page=100&page=${page}`,
+        );
+        reviews.push(...batch);
+        if (batch.length < 100) break;
+      }
+      previous = latestReviewState(reviews, authenticatedAppSlug);
+      if (previous?.reviewedSha !== comparison.baseline) previous = null;
+    }
+    const fixed = new Set(fixedFindings);
+    const carried = previous?.findings.filter(({ id }) => !fixed.has(id)) ?? [];
     const lines = new Map();
     if (findings?.some(({ severity, line }) => severity !== "P2" && line))
       for (let page = 1; ; page += 1) {
@@ -456,7 +553,30 @@ export async function publishReview({
       ({ severity, path, line }) =>
         severity !== "P2" && lines.get(path)?.has(line),
     );
-    if (findings)
+    if (findings) {
+      const summary = reviewSummary({
+        findings,
+        listed: findings
+          .filter((finding) => !inline.includes(finding))
+          .sort(bySeverity),
+        carried,
+        comparison,
+        reviewedSha: expectedHeadSha,
+      });
+      const state = encodeReviewState({
+        reviewedSha: expectedHeadSha,
+        findings: [
+          ...findings.map(({ id, severity, title, file, line }, index) => ({
+            id,
+            severity,
+            title,
+            file,
+            ...(line ? { line } : {}),
+            inline: inline.includes(findings[index]),
+          })),
+          ...carried,
+        ],
+      });
       // An advisory COMMENT review: it never approves or requests changes. It goes
       // first, so a failed review leaves the last status comment in place.
       await request(`/repos/${owner}/${repo}/pulls/${pullNumber}/reviews`, {
@@ -464,21 +584,20 @@ export async function publishReview({
         body: JSON.stringify({
           commit_id: expectedHeadSha,
           event: "COMMENT",
-          body: reviewSummary(
-            findings,
-            findings
-              .filter((finding) => !inline.includes(finding))
-              .sort((a, b) => a.severity.localeCompare(b.severity)),
-            expectedHeadSha,
-          ),
+          // Past GitHub's body limit the state is left out; the next review is a full one.
+          body:
+            summary.length + state.length < 65_000
+              ? `${summary}\n\n${state}`
+              : summary,
           comments: inline.map((finding) => ({
             path: finding.path,
             line: finding.line,
             side: "RIGHT",
-            body: renderFinding(finding),
+            body: `${renderFinding(finding)}\n\n${findingMarker(finding.id)}`,
           })),
         }),
       });
+    }
     if (existingComment)
       await request(
         `/repos/${owner}/${repo}/issues/comments/${existingComment.id}`,
@@ -489,6 +608,63 @@ export async function publishReview({
         method: "POST",
         body: JSON.stringify({ body: publication.body }),
       });
+    const tidy =
+      previous?.findings.filter(({ id, inline }) => inline && fixed.has(id)) ??
+      [];
+    if (tidy.length) {
+      const graphql = async (query, variables) => {
+        const result = await request("/graphql", {
+          method: "POST",
+          body: JSON.stringify({ query, variables }),
+        });
+        if (result.errors?.length)
+          throw new Error(
+            `GitHub GraphQL request failed: ${result.errors[0].type ?? "error"}`,
+          );
+        return result.data;
+      };
+      const threads = [];
+      for (let cursor = null; ; ) {
+        const page = (
+          await graphql(THREADS, {
+            owner,
+            repo,
+            number: Number(pullNumber),
+            cursor,
+          })
+        ).repository.pullRequest.reviewThreads;
+        threads.push(...page.nodes);
+        if (!page.pageInfo.hasNextPage) break;
+        cursor = page.pageInfo.endCursor;
+      }
+      const ours = (author) =>
+        author?.__typename === "Bot" &&
+        [authenticatedAppSlug, `${authenticatedAppSlug}[bot]`].includes(
+          author.login,
+        );
+      for (const { id } of tidy) {
+        // Only the App's own thread, and only when no person has replied.
+        const thread = threads.find(
+          ({ isResolved, comments }) =>
+            !isResolved &&
+            comments.nodes[0]?.body.includes(findingMarker(id)) &&
+            comments.nodes.every(({ author }) => ours(author)),
+        );
+        if (!thread) continue;
+        try {
+          await graphql(RESOLVE, { threadId: thread.id });
+        } catch {
+          // Resolving can need write access to code, which the App doesn't hold.
+          await request(
+            `/repos/${owner}/${repo}/pulls/${pullNumber}/comments/${thread.comments.nodes[0].databaseId}/replies`,
+            {
+              method: "POST",
+              body: JSON.stringify({ body: `Fixed in ${expectedHeadSha}.` }),
+            },
+          );
+        }
+      }
+    }
     await request(`/repos/${owner}/${repo}/check-runs/${check.id}`, {
       method: "PATCH",
       body: JSON.stringify({
