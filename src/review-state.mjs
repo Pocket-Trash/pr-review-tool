@@ -24,6 +24,7 @@ function decode(body) {
     );
     const valid =
       /^[0-9a-f]{40}$/.test(state.reviewedSha) &&
+      (state.runId === undefined || typeof state.runId === "string") &&
       Array.isArray(state.findings) &&
       state.findings.every(
         (finding) =>
@@ -42,15 +43,23 @@ function decode(body) {
   }
 }
 
-/** The newest review state written by the App, or null. */
-export function latestReviewState(reviews, appSlug) {
-  const own = reviews.filter(
-    ({ user, body }) =>
-      user?.type === "Bot" &&
-      user.login === `${appSlug}[bot]` &&
-      STATE.test(body ?? ""),
-  );
-  return own.length ? decode(own.at(-1).body) : null;
+/**
+ * The newest review state written by the App, or null. A run skips the state
+ * it wrote itself, so a retried publication doesn't carry its own findings.
+ */
+export function latestReviewState(reviews, appSlug, excludeRunId) {
+  const states = reviews
+    .filter(
+      ({ user, body }) =>
+        user?.type === "Bot" &&
+        user.login === `${appSlug}[bot]` &&
+        STATE.test(body ?? ""),
+    )
+    .map(({ body }) => decode(body))
+    .filter(
+      (state) => excludeRunId === undefined || state?.runId !== excludeRunId,
+    );
+  return states.at(-1) ?? null;
 }
 
 export async function listReviews(repository, pullNumber, token, fetch) {
@@ -90,8 +99,7 @@ export async function prepareReReview({
       appSlug,
     );
   } catch {
-    // Without the last review this is a first review; publication still carries
-    // its open findings forward.
+    // Without the last review this is a first review, and nothing carries forward.
     previous = null;
   }
   if (!previous) return { comparison: null, prompt: "" };

@@ -998,3 +998,38 @@ test("a finding whose thread a person resolved no longer carries forward", async
   );
   assert.doesNotMatch(post.body.body, /Disputed/);
 });
+
+test("a publish retry skips the state its own run wrote, and no comparison means no carry", async () => {
+  const bot = { login: "pockettrash[bot]", type: "Bot" };
+  const earlier = (runId, id, title) =>
+    encodeReviewState({
+      reviewedSha: "a".repeat(40),
+      runId,
+      findings: [{ id, severity: "P2", title, file: "a", inline: false }],
+    });
+  const reviews = [
+    { user: bot, body: earlier("99", "99.1-0", "Older run") },
+    // Posted by this run's first attempt before a later step failed.
+    { user: bot, body: earlier("100", "100.1-0", "Same run") },
+  ];
+  const post = async (comparison) => {
+    const mock = mockPublication("99:1", run.reviewedSha, [], 200, { reviews });
+    await publishReview({
+      ...publishOptions,
+      artifact: { ...artifact, ...(comparison ? { comparison } : {}) },
+      fetch: mock.fetch,
+    });
+    return mock.calls.find(
+      ({ url, method }) =>
+        url.endsWith("/pulls/7/reviews") && method === "POST",
+    ).body.body;
+  };
+  const retried = await post({
+    baseline: "a".repeat(40),
+    status: "incremental",
+  });
+  assert.match(retried, /Older run/);
+  assert.doesNotMatch(retried, /Same run/);
+  // Claude never saw the earlier findings, so carrying them would repeat them.
+  assert.doesNotMatch(await post(null), /Still open from earlier reviews/);
+});

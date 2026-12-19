@@ -544,10 +544,10 @@ export async function publishReview({
 
   try {
     const { findings, fixedFindings = [], comparison } = publication;
-    // The App's last review: its open findings carry forward even when this run
-    // couldn't compare against it.
+    // The App's last review, when Claude compared against it; otherwise Claude
+    // never saw its findings and would report them again.
     let previous = null;
-    if (findings) {
+    if (findings && comparison) {
       const reviews = [];
       for (let page = 1; ; page += 1) {
         const batch = await request(
@@ -556,7 +556,11 @@ export async function publishReview({
         reviews.push(...batch);
         if (batch.length < 100) break;
       }
-      previous = latestReviewState(reviews, authenticatedAppSlug);
+      previous = latestReviewState(
+        reviews,
+        authenticatedAppSlug,
+        String(runId),
+      );
     }
     const fixed = new Set(fixedFindings);
     const graphql = async (query, variables) => {
@@ -641,6 +645,7 @@ export async function publishReview({
       let summary = summaryWith(false);
       const stateValue = {
         reviewedSha: expectedHeadSha,
+        runId: String(runId),
         findings: [
           // The real path, so Claude can open it; rendering sanitizes it.
           ...findings.map(({ id, severity, title, path, line }, index) => ({
@@ -669,6 +674,7 @@ export async function publishReview({
       if (summary.length + state.length > 65_000)
         state = encodeReviewState({
           reviewedSha: expectedHeadSha,
+          runId: String(runId),
           findings: [],
         });
       // An advisory COMMENT review: it never approves or requests changes. It goes
