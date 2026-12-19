@@ -134,6 +134,18 @@ test("a re-review gets the delta and the open findings, or says it reviews the w
       fetch: async () => Response.json([]),
       diff: async () => assert.fail("no baseline, no diff"),
     });
+    const same = await prepareReReview({
+      identity: { ...identity, headSha: state.reviewedSha },
+      token: "t",
+      appSlug: "pockettrash",
+      workspace,
+      fetch,
+      diff: async () => assert.fail("same commit, no diff"),
+    });
+    assert.equal(same.comparison.status, "unchanged");
+    // Nothing changed, so a rebase can't bring new findings.
+    assert.match(same.prompt, /Report no new findings/);
+
     assert.deepEqual(first, { comparison: null, prompt: "" });
 
     // A failed lookup is a first review, not a failed one.

@@ -872,7 +872,10 @@ test("a same-commit re-review gives new findings their own ids", async () => {
     artifact: {
       ...artifact,
       comparison: { baseline: run.reviewedSha, status: "unchanged" },
-      review: { ...review, findings: [finding("P2", "New", "src/a.mjs")] },
+      review: {
+        ...review,
+        findings: [finding("P2", "New", "packages/@scope/a.mjs")],
+      },
     },
     fetch: mock.fetch,
   });
@@ -889,10 +892,11 @@ test("a same-commit re-review gives new findings their own ids", async () => {
     "pockettrash",
   );
   assert.deepEqual(
-    next.findings.map(({ id, title }) => [id, title]),
+    next.findings.map(({ id, title, file }) => [id, title, file]),
     [
-      ["100.2-0", "New"],
-      ["99.1-0", "Old"],
+      // The state keeps the real path, so Claude can open it.
+      ["100.2-0", "New", "packages/@scope/a.mjs"],
+      ["99.1-0", "Old", "a"],
     ],
   );
 });
@@ -933,4 +937,64 @@ test("a failed thread tidy-up still completes the publication", async () => {
   const check = mock.calls.at(-1).body;
   assert.equal(check.conclusion, "success");
   assert.match(check.output.summary, /fixed threads could not be closed/);
+});
+
+test("a finding whose thread a person resolved no longer carries forward", async () => {
+  const state = {
+    reviewedSha: "a".repeat(40),
+    findings: [
+      {
+        id: "99.1-0",
+        severity: "P1",
+        title: "Disputed",
+        file: "a",
+        line: 1,
+        inline: true,
+      },
+    ],
+  };
+  const mock = mockPublication("99:1", run.reviewedSha, [], 200, {
+    reviews: [
+      {
+        user: { login: "pockettrash[bot]", type: "Bot" },
+        body: encodeReviewState(state),
+      },
+    ],
+    threads: [
+      {
+        id: "T1",
+        isResolved: true,
+        comments: {
+          nodes: [
+            {
+              databaseId: 900,
+              body: findingMarker("99.1-0"),
+              author: { __typename: "Bot", login: "pockettrash" },
+            },
+            {
+              databaseId: 901,
+              body: "Intentional.",
+              author: { __typename: "User", login: "roy" },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  await publishReview({
+    ...publishOptions,
+    artifact: {
+      ...artifact,
+      comparison: { baseline: "a".repeat(40), status: "incremental" },
+    },
+    fetch: mock.fetch,
+  });
+  const post = mock.calls.find(
+    ({ url, method }) => url.endsWith("/pulls/7/reviews") && method === "POST",
+  );
+  assert.match(
+    post.body.body,
+    /^## PR Review\n\n\*\*Verdict: no findings\.\*\*/,
+  );
+  assert.doesNotMatch(post.body.body, /Disputed/);
 });

@@ -559,7 +559,59 @@ export async function publishReview({
       previous = latestReviewState(reviews, authenticatedAppSlug);
     }
     const fixed = new Set(fixedFindings);
-    const carried = previous?.findings.filter(({ id }) => !fixed.has(id)) ?? [];
+    const graphql = async (query, variables) => {
+      const result = await request("/graphql", {
+        method: "POST",
+        body: JSON.stringify({ query, variables }),
+      });
+      if (result.errors?.length)
+        throw new Error(
+          `GitHub GraphQL request failed: ${result.errors[0].type ?? "error"}`,
+        );
+      return result.data;
+    };
+    const ours = (author) =>
+      author?.__typename === "Bot" &&
+      [authenticatedAppSlug, `${authenticatedAppSlug}[bot]`].includes(
+        author.login,
+      );
+    const tidy =
+      previous?.findings.filter(({ id, inline }) => inline && fixed.has(id)) ??
+      [];
+    let carried = previous?.findings.filter(({ id }) => !fixed.has(id)) ?? [];
+    // Threads of earlier inline findings: one a person resolved stops counting,
+    // and a fixed one is closed below. Best effort, so a failure is only noted.
+    let threads = null;
+    let tidyError;
+    if (tidy.length || carried.some(({ inline }) => inline))
+      try {
+        threads = [];
+        for (let cursor = null; ; ) {
+          const page = (
+            await graphql(THREADS, {
+              owner,
+              repo,
+              number: Number(pullNumber),
+              cursor,
+            })
+          ).repository.pullRequest.reviewThreads;
+          threads.push(...page.nodes);
+          if (!page.pageInfo.hasNextPage) break;
+          cursor = page.pageInfo.endCursor;
+        }
+      } catch (error) {
+        threads = null;
+        tidyError = error;
+      }
+    const threadOf = (id) =>
+      threads?.find(
+        ({ comments }) =>
+          comments.nodes[0]?.body.includes(findingMarker(id)) &&
+          ours(comments.nodes[0].author),
+      );
+    carried = carried.filter(
+      ({ id, inline }) => !(inline && threadOf(id)?.isResolved),
+    );
     const lines = new Map();
     if (findings?.some(({ severity, line }) => severity !== "P2" && line))
       for (let page = 1; ; page += 1) {
@@ -587,23 +639,33 @@ export async function publishReview({
           reviewedSha: expectedHeadSha,
         });
       let summary = summaryWith(false);
-      let state = encodeReviewState({
+      const stateValue = {
         reviewedSha: expectedHeadSha,
         findings: [
-          ...findings.map(({ id, severity, title, file, line }, index) => ({
+          // The real path, so Claude can open it; rendering sanitizes it.
+          ...findings.map(({ id, severity, title, path, line }, index) => ({
             id,
             severity,
             title,
-            file,
+            file: path,
             ...(line ? { line } : {}),
             inline: inline.includes(findings[index]),
           })),
           ...carried,
         ],
-      });
-      // Past GitHub's body limit, list carried findings as a count, then keep
-      // only the reviewed commit, so the next review still compares against it.
+      };
+      let state = encodeReviewState(stateValue);
+      // Past GitHub's body limit, list carried findings as a count, then shorten
+      // the saved titles, and last keep only the reviewed commit.
       if (summary.length + state.length > 65_000) summary = summaryWith(true);
+      if (summary.length + state.length > 65_000)
+        state = encodeReviewState({
+          ...stateValue,
+          findings: stateValue.findings.map((finding) => ({
+            ...finding,
+            title: finding.title.slice(0, 60),
+          })),
+        });
       if (summary.length + state.length > 65_000)
         state = encodeReviewState({
           reviewedSha: expectedHeadSha,
@@ -628,8 +690,9 @@ export async function publishReview({
     }
     // The status verdict counts carried findings too, like the review's.
     const statusBody = findings
-      ? publication.body.replace(publication.statusFindings, () =>
-          statusFindings([...findings, ...carried]),
+      ? publication.body.replace(
+          `## Findings\n\n${publication.statusFindings}`,
+          () => `## Findings\n\n${statusFindings([...findings, ...carried])}`,
         )
       : publication.body;
     if (existingComment)
@@ -642,61 +705,20 @@ export async function publishReview({
         method: "POST",
         body: JSON.stringify({ body: statusBody }),
       });
-    const tidy =
-      previous?.findings.filter(({ id, inline }) => inline && fixed.has(id)) ??
-      [];
-    let tidyError;
-    // Best effort: the review is already posted, so a failure here is only noted.
-    if (tidy.length)
+    for (const { id } of threads ? tidy : []) {
+      const thread = threadOf(id);
+      // Only an open thread of the App's own, with no reply from a person.
+      if (
+        !thread ||
+        thread.isResolved ||
+        !thread.comments.nodes.every(({ author }) => ours(author))
+      )
+        continue;
       try {
-        await tidyThreads();
-      } catch (error) {
-        tidyError = error;
-      }
-    async function tidyThreads() {
-      const graphql = async (query, variables) => {
-        const result = await request("/graphql", {
-          method: "POST",
-          body: JSON.stringify({ query, variables }),
-        });
-        if (result.errors?.length)
-          throw new Error(
-            `GitHub GraphQL request failed: ${result.errors[0].type ?? "error"}`,
-          );
-        return result.data;
-      };
-      const threads = [];
-      for (let cursor = null; ; ) {
-        const page = (
-          await graphql(THREADS, {
-            owner,
-            repo,
-            number: Number(pullNumber),
-            cursor,
-          })
-        ).repository.pullRequest.reviewThreads;
-        threads.push(...page.nodes);
-        if (!page.pageInfo.hasNextPage) break;
-        cursor = page.pageInfo.endCursor;
-      }
-      const ours = (author) =>
-        author?.__typename === "Bot" &&
-        [authenticatedAppSlug, `${authenticatedAppSlug}[bot]`].includes(
-          author.login,
-        );
-      for (const { id } of tidy) {
-        // Only the App's own thread, and only when no person has replied.
-        const thread = threads.find(
-          ({ isResolved, comments }) =>
-            !isResolved &&
-            comments.nodes[0]?.body.includes(findingMarker(id)) &&
-            comments.nodes.every(({ author }) => ours(author)),
-        );
-        if (!thread) continue;
+        await graphql(RESOLVE, { threadId: thread.id });
+      } catch {
+        // Resolving can need write access to code, which the App doesn't hold.
         try {
-          await graphql(RESOLVE, { threadId: thread.id });
-        } catch {
-          // Resolving can need write access to code, which the App doesn't hold.
           await request(
             `/repos/${owner}/${repo}/pulls/${pullNumber}/comments/${thread.comments.nodes[0].databaseId}/replies`,
             {
@@ -704,6 +726,8 @@ export async function publishReview({
               body: JSON.stringify({ body: `Fixed in ${expectedHeadSha}.` }),
             },
           );
+        } catch (error) {
+          tidyError = error;
         }
       }
     }

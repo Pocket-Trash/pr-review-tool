@@ -137,7 +137,7 @@ export async function prepareReReview({
     incremental:
       "`incremental.diff` holds what changed since then, with rebases left out. A line starting with `+` is in the PR's diff now but wasn't then, and `-` the other way round, so `+` can mark a line the PR now removes: read the file under `repo/` for its current content. Focus on those changes, and read the rest of the PR when they need it.",
     unchanged:
-      "The PR's changes are the same as at that review, apart from any rebase.",
+      "The PR's changes are the same as at that review, apart from any rebase. Report no new findings; only check whether the open findings are now fixed.",
     full: "Comparing the two versions failed, so review the whole PR.",
   }[comparison.status];
   return {
