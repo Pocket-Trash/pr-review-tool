@@ -21,7 +21,10 @@ export async function githubJson(path, token, fetch) {
     },
   });
   if (!response.ok)
-    throw new Error(`GitHub API request failed: ${response.status}`);
+    throw Object.assign(
+      new Error(`GitHub API request failed: ${response.status}`),
+      { status: response.status },
+    );
   return response.json();
 }
 
@@ -42,7 +45,14 @@ export async function collectInternalReviewContext(
       `/repos/${owner}/${repository}/contents/${encodedPath}?ref=${encodeURIComponent(identity.baseSha)}`,
       token,
       fetch,
-    ),
+    ).catch((error) => {
+      // The config is read from the base commit, so a branch made before it existed has none.
+      if (error.status === 404)
+        throw new Error(
+          `No ${configPath} on the base commit ${identity.baseSha}. Update this branch with its base branch, or check the config path.`,
+        );
+      throw error;
+    }),
     githubJson(
       `/repos/${owner}/${repository}/pulls/${identity.pullNumber}`,
       token,

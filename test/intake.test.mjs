@@ -81,6 +81,39 @@ test("intake reads trusted config at the frozen base SHA and patches through Git
   assert.match(requests[2], /compare\/base-sha\.\.\.head-sha$/);
 });
 
+test("a missing config at the base commit names the path and the fix", async () => {
+  const baseSha = "a".repeat(40);
+  await assert.rejects(
+    collectInternalReviewContext(
+      { ...identity, baseSha },
+      ".github/pr-review.json",
+      "token",
+      async (url) =>
+        url.includes("/contents/")
+          ? { ok: false, status: 404 }
+          : { ok: true, json: async () => ({}) },
+    ),
+    {
+      message: `No .github/pr-review.json on the base commit ${baseSha}. Update this branch with its base branch, or check the config path.`,
+    },
+  );
+});
+
+test("other config lookup failures keep the generic API error", async () => {
+  await assert.rejects(
+    collectInternalReviewContext(
+      identity,
+      ".github/pr-review.json",
+      "token",
+      async (url) =>
+        url.includes("/contents/")
+          ? { ok: false, status: 403 }
+          : { ok: true, json: async () => ({}) },
+    ),
+    { message: "GitHub API request failed: 403" },
+  );
+});
+
 test("repository evidence loads at the frozen head SHA and tolerates missing files", async () => {
   const loaded = await loadRepositoryFile(
     identity,
