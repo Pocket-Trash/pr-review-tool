@@ -51,12 +51,16 @@ test("only an authorized event enters per-pull-request concurrency", () => {
   assert.doesNotMatch(workflow.slice(jobs), /\n\s+concurrency:/);
 });
 
-test("workflows default to Phase 1 visuals and keep review activation disabled", () => {
+test("workflows default to Phase 1 visuals and enable code review only for the review task", () => {
   for (const yaml of [dispatcher, workflow])
     assert.match(yaml, /REVIEW_TASK: \$\{\{ inputs\.task \}\}/);
   for (const yaml of [dispatcher, workflow]) {
     assert.match(yaml, /default: visuals/);
-    assert.match(yaml, /REVIEW_CODE_ENABLED: "false"/);
+    // The caller's own switch gates review runs, as it does for visuals.
+    assert.match(
+      yaml,
+      /REVIEW_CODE_ENABLED: \$\{\{ inputs\.task == 'review' \}\}/,
+    );
   }
   for (const yaml of [dispatcher, workflow])
     assert.match(yaml, /REVIEW_VISUAL_PHASE: "1"/);

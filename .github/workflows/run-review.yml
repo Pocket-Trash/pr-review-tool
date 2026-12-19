@@ -53,7 +53,7 @@ permissions:
 env:
   REVIEW_TASK: ${{ inputs.task }}
   REVIEW_VISUAL_PHASE: "1"
-  REVIEW_CODE_ENABLED: "false"
+  REVIEW_CODE_ENABLED: ${{ inputs.task == 'review' }}
   REVIEW_ARTIFACT_LIMIT_BYTES: "524288"
   REVIEW_APP_SLUG: ${{ inputs.app-slug }}
 

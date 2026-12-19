@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       task:
-        description: Analysis lane (visuals or review); review remains gated
+        description: Analysis lane (visuals or review)
         required: false
         default: visuals
         type: string
@@ -56,7 +56,7 @@ permissions:
 env:
   REVIEW_TASK: ${{ inputs.task }}
   REVIEW_VISUAL_PHASE: "1"
-  REVIEW_CODE_ENABLED: "false"
+  REVIEW_CODE_ENABLED: ${{ inputs.task == 'review' }}
   REVIEW_APP_SLUG: ${{ inputs.app-slug }}
 
 jobs:
