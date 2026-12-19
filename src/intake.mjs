@@ -239,6 +239,7 @@ export function buildArtifact({
   evidence,
   visualRequirements,
   visualValidation,
+  comparison,
 }) {
   validateTask(task);
   const artifact = JSON.stringify(
@@ -254,6 +255,7 @@ export function buildArtifact({
       ...(evidence ? { evidence } : {}),
       ...(visualRequirements ? { visualRequirements } : {}),
       ...(visualValidation ? { visualValidation } : {}),
+      ...(comparison ? { comparison } : {}),
     },
     null,
     2,

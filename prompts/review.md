@@ -62,7 +62,7 @@ Start with `pull-request.json`. It lists the changed files and points to each fi
 
 ## 4. Output
 
-Return only one JSON object with exactly these four keys: `overview`, `findings`, `changedAreas`, `coverageGaps`.
+Return only one JSON object with exactly these four keys: `overview`, `findings`, `changedAreas`, `coverageGaps`. On a re-review, also add `fixedFindings`.
 
 - `overview`: a non-empty string. One sentence on what the PR does and whether its approach is right, then one sentence on what you reviewed.
 - `findings`: an array of objects with exactly `severity`, `title`, `file`, `line`, `evidence`, `impact` and `recommendation`.
@@ -73,5 +73,6 @@ Return only one JSON object with exactly these four keys: `overview`, `findings`
   - `evidence`, `impact` and `recommendation` are non-empty strings. Keep each to two or three sentences.
 - `changedAreas`: an array of objects with exactly `area` and `summary`, both non-empty strings.
 - `coverageGaps`: an array of strings naming what you could not check.
+- `fixedFindings`: only on a re-review. An array of the `id`s from `previous-review.json` that the PR now fixes.
 
 Any array may be empty. Do not add diagrams or any other key.

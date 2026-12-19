@@ -226,8 +226,13 @@ export function validateCodeReview(input) {
     "findings",
     "changedAreas",
     "coverageGaps",
+    "fixedFindings",
   ]);
-  validateReview({ ...review, findings: [], diagrams: [] });
+  const { fixedFindings, ...rest } = review;
+  validateReview({ ...rest, findings: [], diagrams: [] });
+  // Only on a re-review: ids of earlier findings the PR now fixes.
+  if (fixedFindings !== undefined)
+    strings(fixedFindings, "review.fixedFindings");
   if (!Array.isArray(review.findings)) fail("review.findings", "an array");
   for (const [index, value] of review.findings.entries()) {
     const path = `review.findings[${index}]`;

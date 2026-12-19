@@ -9,6 +9,11 @@ import { validateCodeReview, renderReview } from "../src/review.mjs";
 import { runRestrictedReview, usageFromEvents } from "../src/opencode.mjs";
 import { artifactByteLimit, buildArtifact } from "../src/intake.mjs";
 import {
+  encodeReviewState,
+  findingMarker,
+  latestReviewState,
+} from "../src/review-state.mjs";
+import {
   preparePublication,
   publishReview,
   COMMENT_MARKER,
@@ -189,6 +194,7 @@ function mockPublication(
   headSha = run.reviewedSha,
   files = [],
   reviewStatus = 200,
+  github = {},
 ) {
   const calls = [];
   const response = (body) => new Response(JSON.stringify(body));
@@ -230,6 +236,33 @@ function mockPublication(
         },
       ]);
     if (url.includes("/pulls/7/files?")) return response(files);
+    if (url.includes("/pulls/7/reviews?"))
+      return response(github.reviews ?? []);
+    if (url.endsWith("/graphql")) {
+      const { query } = JSON.parse(options.body);
+      if (github.threadsError)
+        return response({ errors: [{ type: "RATE_LIMITED", message: "x" }] });
+      if (query.includes("resolveReviewThread"))
+        return response(
+          github.resolveError
+            ? { errors: [{ type: "FORBIDDEN", message: "no access" }] }
+            : { data: { resolveReviewThread: { thread: { id: "x" } } } },
+        );
+      return response({
+        data: {
+          repository: {
+            pullRequest: {
+              reviewThreads: {
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: github.threads ?? [],
+              },
+            },
+          },
+        },
+      });
+    }
+    if (/\/pulls\/7\/comments\/\d+\/replies$/.test(url))
+      return response({ id: 1 });
     if (url.endsWith("/pulls/7/reviews"))
       return new Response(JSON.stringify({ id: 31 }), { status: reviewStatus });
     if (url.endsWith("/check-runs/11")) return response({ id: 11 });
@@ -408,6 +441,7 @@ syncBuiltinESMExports();
           if (url.includes('/contents/.github%2Fpr-review.json')) body = { encoding: 'base64', content: Buffer.from(${JSON.stringify(JSON.stringify(config))}).toString('base64') };
           else if (url.endsWith('/tarball/head-sha')) return new Response(Buffer.from(${JSON.stringify(archive)}, 'base64'));
           else if (url.endsWith('/collaborators/maintainer/permission')) body = { permission: 'write' };
+          else if (url.includes('/pulls/42/reviews?')) body = [];
           else if (url.includes('/pulls/42')) body = { base: { sha: 'base-sha' }, head: { sha: 'head-sha' } };
           else if (url.includes('/compare/')) body = { files: [{ filename: ${JSON.stringify(filename)}, status: 'modified', additions: 1, deletions: 0, patch: '+documentation' }] };
           else if (url.endsWith('/contents/README.md?ref=head-sha')) body = { encoding: 'base64', size: 12, content: Buffer.from('documentation').toString('base64') };
@@ -535,6 +569,7 @@ globalThis.fetch = async (url) => {
   else if (url.endsWith('/tarball/head-sha')) return new Response(Buffer.from(${JSON.stringify(archive)}, 'base64'));
   else if (url.endsWith('/contents/AGENTS.md?ref=base-sha')) body = { type: 'file', encoding: 'base64', content: Buffer.from('Trusted base rule: flag missing tests.').toString('base64') };
   else if (url.endsWith('/collaborators/maintainer/permission')) body = { permission: 'write' };
+  else if (url.includes('/pulls/42/reviews?')) body = [];
   else if (url.includes('/pulls/42')) body = { base: { sha: 'base-sha' }, head: { sha: 'head-sha' } };
   else if (url.includes('/compare/')) body = { files: ${JSON.stringify(compare)} };
   else if (url.endsWith('?ref=head-sha')) {
@@ -677,9 +712,10 @@ test("a review with no findings still posts its verdict and never approves", asy
   const post = mock.calls.find(({ url }) => url.endsWith("/pulls/7/reviews"));
   assert.equal(post.body.event, "COMMENT");
   assert.deepEqual(post.body.comments, []);
-  assert.equal(
-    post.body.body,
-    `## PR Review\n\n**Verdict: no findings.**\n\nReviewed commit: ${run.reviewedSha}`,
+  assert.ok(
+    post.body.body.startsWith(
+      `## PR Review\n\n**Verdict: no findings.**\n\nReviewed commit: ${run.reviewedSha}`,
+    ),
   );
   assert.ok(!mock.calls.some(({ url }) => url.includes("/pulls/7/files")));
 });
@@ -693,4 +729,307 @@ test("a rejected review leaves the previous status comment, so findings are neve
   const writes = mock.calls.filter(({ method }) => method !== "GET");
   assert.ok(!writes.some(({ url }) => url.endsWith("/issues/comments/22")));
   assert.equal(writes.at(-1).body.conclusion, "failure");
+});
+
+test("a re-review may name the earlier findings it fixed", () => {
+  assert.deepEqual(
+    validateCodeReview({ ...review, fixedFindings: ["abc1234-0"] })
+      .fixedFindings,
+    ["abc1234-0"],
+  );
+  assert.throws(
+    () => validateCodeReview({ ...review, fixedFindings: [3] }),
+    /fixedFindings/,
+  );
+});
+
+test("a re-review carries open findings forward and tidies only untouched fixed threads", async () => {
+  const baseline = "a".repeat(40);
+  const earlier = (id, severity, title, inline) => ({
+    id,
+    severity,
+    title,
+    file: "src/a.mjs",
+    line: 4,
+    inline,
+  });
+  const state = {
+    reviewedSha: baseline,
+    findings: [
+      earlier("old-0", "P2", "Old minor", false),
+      earlier("old-1", "P1", "Old bug", true),
+      earlier("old-2", "P1", "Fixed bug", true),
+      earlier("old-3", "P1", "Discussed bug", true),
+      earlier("old-4", "P2", "Fixed minor", false),
+    ],
+  };
+  const app = { __typename: "Bot", login: "pockettrash" };
+  const thread = (id, marker, ...authors) => ({
+    id,
+    isResolved: false,
+    comments: {
+      nodes: authors.map((author, index) => ({
+        databaseId: 900 + index + (id === "T3" ? 10 : 0),
+        body: index ? "I disagree" : `### P1\n\n${findingMarker(marker)}`,
+        author,
+      })),
+    },
+  });
+  for (const [resolveError, comparison, scope] of [
+    [
+      false,
+      { baseline, status: "incremental" },
+      /covers the changes since a{40}/,
+    ],
+    [
+      true,
+      { baseline, status: "full", reason: "fetch failed" },
+      /Comparing with the last review \(a{40}\) failed \(fetch failed\), so this review covers the whole PR/,
+    ],
+  ]) {
+    const mock = mockPublication("99:1", run.reviewedSha, [], 200, {
+      reviews: [
+        {
+          user: { login: "pockettrash[bot]", type: "Bot" },
+          body: encodeReviewState(state),
+        },
+      ],
+      threads: [
+        thread("T2", "old-2", app),
+        thread("T3", "old-3", app, { __typename: "User", login: "roy" }),
+      ],
+      resolveError,
+    });
+    await publishReview({
+      ...publishOptions,
+      artifact: {
+        ...artifact,
+        comparison,
+        review: { ...review, fixedFindings: ["old-2", "old-3", "old-4"] },
+      },
+      fetch: mock.fetch,
+    });
+    const post = mock.calls.find(
+      ({ url, method }) =>
+        url.endsWith("/pulls/7/reviews") && method === "POST",
+    );
+    assert.match(
+      post.body.body,
+      /^## PR Review\n\n\*\*Verdict: changes recommended\*\* \(1 P1, 1 P2\)\./,
+    );
+    assert.match(post.body.body, scope);
+    assert.match(
+      post.body.body,
+      /Still open from earlier reviews[\s\S]*P1: Old bug[\s\S]*P2: Old minor/,
+    );
+    assert.doesNotMatch(post.body.body, /Fixed bug|Fixed minor|Discussed bug/);
+    // The status comment agrees with the review.
+    const status = mock.calls.find(
+      ({ url, method }) =>
+        url.endsWith("/issues/comments/22") && method === "PATCH",
+    );
+    assert.match(
+      status.body.body,
+      /Verdict: changes recommended\*\* \(1 P1, 1 P2\)/,
+    );
+    const graphql = mock.calls.filter(({ url }) => url.endsWith("/graphql"));
+    const resolves = graphql.filter(({ body }) =>
+      body.query.includes("resolveReviewThread"),
+    );
+    // A thread a person replied to stays as it is.
+    assert.deepEqual(
+      resolves.map(({ body }) => body.variables.threadId),
+      ["T2"],
+    );
+    const replies = mock.calls.filter(({ url }) => url.endsWith("/replies"));
+    assert.deepEqual(
+      replies.map(({ url, body }) => [
+        url.match(/comments\/(\d+)/)[1],
+        body.body,
+      ]),
+      resolveError ? [["900", `Fixed in ${run.reviewedSha}.`]] : [],
+    );
+  }
+});
+
+test("a same-commit re-review gives new findings their own ids", async () => {
+  const state = {
+    reviewedSha: run.reviewedSha,
+    findings: [
+      { id: "99.1-0", severity: "P2", title: "Old", file: "a", inline: false },
+    ],
+  };
+  const mock = mockPublication("99:1", run.reviewedSha, [], 200, {
+    reviews: [
+      {
+        user: { login: "pockettrash[bot]", type: "Bot" },
+        body: encodeReviewState(state),
+      },
+    ],
+  });
+  await publishReview({
+    ...publishOptions,
+    artifact: {
+      ...artifact,
+      comparison: { baseline: run.reviewedSha, status: "unchanged" },
+      review: {
+        ...review,
+        findings: [finding("P2", "New", "packages/@scope/a.mjs")],
+      },
+    },
+    fetch: mock.fetch,
+  });
+  const post = mock.calls.find(
+    ({ url, method }) => url.endsWith("/pulls/7/reviews") && method === "POST",
+  );
+  const next = latestReviewState(
+    [
+      {
+        user: { login: "pockettrash[bot]", type: "Bot" },
+        body: post.body.body,
+      },
+    ],
+    "pockettrash",
+  );
+  assert.deepEqual(
+    next.findings.map(({ id, title, file }) => [id, title, file]),
+    [
+      // The state keeps the real path, so Claude can open it.
+      ["100.2-0", "New", "packages/@scope/a.mjs"],
+      ["99.1-0", "Old", "a"],
+    ],
+  );
+});
+
+test("a failed thread tidy-up still completes the publication", async () => {
+  const state = {
+    reviewedSha: "a".repeat(40),
+    findings: [
+      {
+        id: "99.1-0",
+        severity: "P1",
+        title: "Bug",
+        file: "a",
+        line: 1,
+        inline: true,
+      },
+    ],
+  };
+  const mock = mockPublication("99:1", run.reviewedSha, [], 200, {
+    reviews: [
+      {
+        user: { login: "pockettrash[bot]", type: "Bot" },
+        body: encodeReviewState(state),
+      },
+    ],
+    threadsError: true,
+  });
+  const result = await publishReview({
+    ...publishOptions,
+    artifact: {
+      ...artifact,
+      comparison: { baseline: "a".repeat(40), status: "incremental" },
+      review: { ...review, fixedFindings: ["99.1-0"] },
+    },
+    fetch: mock.fetch,
+  });
+  assert.equal(result.conclusion, "success");
+  const check = mock.calls.at(-1).body;
+  assert.equal(check.conclusion, "success");
+  assert.match(check.output.summary, /fixed threads could not be closed/);
+});
+
+test("a finding whose thread a person resolved no longer carries forward", async () => {
+  const state = {
+    reviewedSha: "a".repeat(40),
+    findings: [
+      {
+        id: "99.1-0",
+        severity: "P1",
+        title: "Disputed",
+        file: "a",
+        line: 1,
+        inline: true,
+      },
+    ],
+  };
+  const mock = mockPublication("99:1", run.reviewedSha, [], 200, {
+    reviews: [
+      {
+        user: { login: "pockettrash[bot]", type: "Bot" },
+        body: encodeReviewState(state),
+      },
+    ],
+    threads: [
+      {
+        id: "T1",
+        isResolved: true,
+        comments: {
+          nodes: [
+            {
+              databaseId: 900,
+              body: findingMarker("99.1-0"),
+              author: { __typename: "Bot", login: "pockettrash" },
+            },
+            {
+              databaseId: 901,
+              body: "Intentional.",
+              author: { __typename: "User", login: "roy" },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  await publishReview({
+    ...publishOptions,
+    artifact: {
+      ...artifact,
+      comparison: { baseline: "a".repeat(40), status: "incremental" },
+    },
+    fetch: mock.fetch,
+  });
+  const post = mock.calls.find(
+    ({ url, method }) => url.endsWith("/pulls/7/reviews") && method === "POST",
+  );
+  assert.match(
+    post.body.body,
+    /^## PR Review\n\n\*\*Verdict: no findings\.\*\*/,
+  );
+  assert.doesNotMatch(post.body.body, /Disputed/);
+});
+
+test("a publish retry skips the state its own run wrote, and no comparison means no carry", async () => {
+  const bot = { login: "pockettrash[bot]", type: "Bot" };
+  const earlier = (runId, id, title) =>
+    encodeReviewState({
+      reviewedSha: "a".repeat(40),
+      runId,
+      findings: [{ id, severity: "P2", title, file: "a", inline: false }],
+    });
+  const reviews = [
+    { user: bot, body: earlier("99", "99.1-0", "Older run") },
+    // Posted by this run's first attempt before a later step failed.
+    { user: bot, body: earlier("100", "100.1-0", "Same run") },
+  ];
+  const post = async (comparison) => {
+    const mock = mockPublication("99:1", run.reviewedSha, [], 200, { reviews });
+    await publishReview({
+      ...publishOptions,
+      artifact: { ...artifact, ...(comparison ? { comparison } : {}) },
+      fetch: mock.fetch,
+    });
+    return mock.calls.find(
+      ({ url, method }) =>
+        url.endsWith("/pulls/7/reviews") && method === "POST",
+    ).body.body;
+  };
+  const retried = await post({
+    baseline: "a".repeat(40),
+    status: "incremental",
+  });
+  assert.match(retried, /Older run/);
+  assert.doesNotMatch(retried, /Same run/);
+  // Claude never saw the earlier findings, so carrying them would repeat them.
+  assert.doesNotMatch(await post(null), /Still open from earlier reviews/);
 });
