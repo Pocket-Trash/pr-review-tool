@@ -104,8 +104,8 @@ function verdict(findings) {
   return `**Verdict: ${findings.some(({ severity }) => severity !== "P2") ? "changes recommended" : "no blocking findings"}** (${counts}).`;
 }
 
-function reviewSummary(findings, listed) {
-  return `## PR Review\n\n${verdict(findings)}${listed.map((finding) => `\n\n${renderFinding(finding)}`).join("")}`;
+function reviewSummary(findings, listed, reviewedSha) {
+  return `## PR Review\n\n${verdict(findings)}${listed.map((finding) => `\n\n${renderFinding(finding)}`).join("")}\n\nReviewed commit: ${reviewedSha}`;
 }
 
 // Right-side lines of a diff patch: the only lines a review comment can name.
@@ -270,7 +270,9 @@ export async function preparePublication(artifact, fallback = {}) {
   let body = withVisualRerun(`${prefix}${content}`, task);
   if (
     body.length > COMMENT_LIMIT ||
-    (findings && reviewSummary(findings, findings).length > COMMENT_LIMIT)
+    (findings &&
+      reviewSummary(findings, findings, fallback.reviewedSha).length >
+        COMMENT_LIMIT)
   ) {
     body = withVisualRerun(
       `${prefix}${operationalBody(
@@ -467,6 +469,7 @@ export async function publishReview({
             findings
               .filter((finding) => !inline.includes(finding))
               .sort((a, b) => a.severity.localeCompare(b.severity)),
+            expectedHeadSha,
           ),
           comments: inline.map((finding) => ({
             path: finding.path,

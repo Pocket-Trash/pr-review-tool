@@ -677,7 +677,10 @@ test("a review with no findings still posts its verdict and never approves", asy
   const post = mock.calls.find(({ url }) => url.endsWith("/pulls/7/reviews"));
   assert.equal(post.body.event, "COMMENT");
   assert.deepEqual(post.body.comments, []);
-  assert.equal(post.body.body, "## PR Review\n\n**Verdict: no findings.**");
+  assert.equal(
+    post.body.body,
+    `## PR Review\n\n**Verdict: no findings.**\n\nReviewed commit: ${run.reviewedSha}`,
+  );
   assert.ok(!mock.calls.some(({ url }) => url.includes("/pulls/7/files")));
 });
 
