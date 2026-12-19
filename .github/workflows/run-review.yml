@@ -29,6 +29,10 @@ on:
       app-slug:
         required: true
         type: string
+      trusted-bots:
+        required: false
+        default: ""
+        type: string
       pull-number:
         required: true
         type: number
@@ -57,6 +61,7 @@ env:
   REVIEW_CODE_ENABLED: ${{ inputs.task == 'review' }}
   REVIEW_ARTIFACT_LIMIT_BYTES: "524288"
   REVIEW_APP_SLUG: ${{ inputs.app-slug }}
+  REVIEW_TRUSTED_BOTS: ${{ inputs.trusted-bots }}
 
 concurrency:
   group: pr-${{ inputs.task }}-${{ github.repository }}-${{ inputs.pull-number }}

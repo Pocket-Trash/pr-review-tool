@@ -150,6 +150,20 @@ test("visual admission claims before analysis using an isolated App token and fr
   );
   assert.match(workflow, /head-sha:.*needs.admit.outputs.head-sha/);
   assert.match(dispatcher, /REVIEW_APP_SLUG: \$\{\{ inputs.app-slug \}\}/);
+  assert.match(
+    dispatcher,
+    /REVIEW_TRUSTED_BOTS: \$\{\{ inputs.trusted-bots \}\}/,
+  );
+  // A called workflow doesn't inherit the caller's env, so the list is passed on.
+  assert.match(
+    dispatcher,
+    /uses: \.\/\.github\/workflows\/run-review\.yml[\s\S]*trusted-bots: \$\{\{ inputs.trusted-bots \}\}/,
+  );
+  assert.match(workflow, /\n      trusted-bots:\n/);
+  assert.match(
+    workflow,
+    /REVIEW_TRUSTED_BOTS: \$\{\{ inputs.trusted-bots \}\}/,
+  );
 });
 
 test("preflight diagnostics pass the same audit gate before artifact upload", () => {
