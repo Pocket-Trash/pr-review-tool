@@ -247,12 +247,28 @@ test("publisher rechecks the head immediately before comment mutation", async ()
 });
 
 test("published text keeps no images or outside links, which could leak code", () => {
-  const text = sanitizePublishedText(
-    "See ![diagram](https://evil.example/x.png?code=secret) and [the docs](https://evil.example/a_(b)?q=1).\n[ref]: https://evil.example/r\nAlso https://evil.example/raw and www.evil.example/w",
-  );
-  assert.equal(
-    text,
-    "See diagram and the docs.\n\nAlso https:\u200b//evil.example/raw and www\u200b.evil.example/w",
-  );
-  assert.equal(sanitizePublishedText(text), text);
+  const z = "\u200b";
+  const cases = [
+    [
+      "See ![diagram](https://evil.example/x.png?code=secret)",
+      `See ![diagram]${z}(https:${z}//evil.example/x.png?code=secret)`,
+    ],
+    [
+      "![a [b] c](//evil.example/p.png)",
+      `![a [b] c]${z}(//evil.example/p.png)`,
+    ],
+    ["> [r]: //evil.example/r", `> [r]${z}: //evil.example/r`],
+    ["go https:\\/\\/evil.example", `go https:${z}\\/\\/evil.example`],
+    [
+      "_https://evil.example _www.evil.example",
+      `_https:${z}//evil.example _www${z}.evil.example`,
+    ],
+    // Quoted code keeps every visible character.
+    ["`handlers[type](event)`", `\`handlers[type]${z}(event)\``],
+  ];
+  for (const [input, expected] of cases) {
+    const text = sanitizePublishedText(input);
+    assert.equal(text, expected);
+    assert.equal(sanitizePublishedText(text), text);
+  }
 });

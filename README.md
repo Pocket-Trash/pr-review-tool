@@ -17,9 +17,9 @@ Run `pnpm prompt:sync` every quarter, or when reviews disappoint. It prints what
 
 ## Published reviews
 
-A code review posts two things through the GitHub App. A pull request review holds the findings: P0 and P1 findings appear as inline comments on the lines they name. The review's summary opens with the verdict, then lists every P2 finding, plus any P0 or P1 finding with no line or a line outside the diff. The review is always a plain comment, so it never approves and never blocks a merge. The App's status comment keeps the overview, changed areas, coverage gaps and run details. Each run posts a new review.
+A code review posts two things through the GitHub App. A pull request review holds the findings: P0 and P1 findings appear as inline comments on the lines they name. The review's summary opens with the verdict, then lists every P2 finding, plus any P0 or P1 finding with no line or a line outside the diff. The review is always a plain comment, so it never approves and never blocks a merge. The App's status comment keeps the overview, changed areas, coverage gaps and run details. It is updated only after the review posts, so a failed review leaves the last one in place. Each run posts a new review.
 
-All review text has images and links reduced to their text, and bare URLs no longer link. A rendered image or a clicked link could send repository code to another site.
+Review text can't hold an image or a link: the tool breaks the markdown that would make one, so it shows as plain text. Bare URLs no longer link either. A rendered image or a clicked link could send repository code to another site.
 
 ## Trial runs
 

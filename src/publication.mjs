@@ -49,10 +49,11 @@ export function sanitizePublishedText(value) {
         tag.replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
       )
       // Images load on view and links on click, so either can send code out.
-      .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1")
-      .replace(/^ {0,3}\[[^\]]+\]:.*$/gm, "")
-      .replace(/\b(https?|ftp):\/\//gi, "$1:\u200b//")
-      .replace(/\bwww\./gi, "www\u200b.")
+      // Every inline or reference link and image needs "](" or "]:"; a
+      // zero-width space breaks them all and stays invisible in quoted code.
+      .replace(/\](?=[(:])/g, "]\u200b")
+      .replace(/(https?|ftp):(?=\\?\/\\?\/)/gi, "$1:\u200b")
+      .replace(/www\./gi, "www\u200b.")
       .replace(/@(?!\u200b)(?=[\w-])/g, "@\u200b")
   );
 }
@@ -453,18 +454,9 @@ export async function publishReview({
       ({ severity, path, line }) =>
         severity !== "P2" && lines.get(path)?.has(line),
     );
-    if (existingComment)
-      await request(
-        `/repos/${owner}/${repo}/issues/comments/${existingComment.id}`,
-        { method: "PATCH", body: JSON.stringify({ body: publication.body }) },
-      );
-    else
-      await request(`/repos/${owner}/${repo}/issues/${pullNumber}/comments`, {
-        method: "POST",
-        body: JSON.stringify({ body: publication.body }),
-      });
     if (findings)
-      // An advisory COMMENT review: it never approves or requests changes.
+      // An advisory COMMENT review: it never approves or requests changes. It goes
+      // first, so a failed review leaves the last status comment in place.
       await request(`/repos/${owner}/${repo}/pulls/${pullNumber}/reviews`, {
         method: "POST",
         body: JSON.stringify({
@@ -484,6 +476,16 @@ export async function publishReview({
           })),
         }),
       });
+    if (existingComment)
+      await request(
+        `/repos/${owner}/${repo}/issues/comments/${existingComment.id}`,
+        { method: "PATCH", body: JSON.stringify({ body: publication.body }) },
+      );
+    else
+      await request(`/repos/${owner}/${repo}/issues/${pullNumber}/comments`, {
+        method: "POST",
+        body: JSON.stringify({ body: publication.body }),
+      });
     await request(`/repos/${owner}/${repo}/check-runs/${check.id}`, {
       method: "PATCH",
       body: JSON.stringify({
@@ -492,7 +494,7 @@ export async function publishReview({
         completed_at: new Date().toISOString(),
         output: {
           title: `${checkName}: ${publication.conclusion}`,
-          summary: `The persistent review comment was updated for ${expectedHeadSha}.`,
+          summary: `${findings ? "The review and its status comment were posted" : "The persistent review comment was updated"} for ${expectedHeadSha}.`,
         },
       }),
     });

@@ -188,6 +188,7 @@ function mockPublication(
   previous = "99:1",
   headSha = run.reviewedSha,
   files = [],
+  reviewStatus = 200,
 ) {
   const calls = [];
   const response = (body) => new Response(JSON.stringify(body));
@@ -229,7 +230,8 @@ function mockPublication(
         },
       ]);
     if (url.includes("/pulls/7/files?")) return response(files);
-    if (url.endsWith("/pulls/7/reviews")) return response({ id: 31 });
+    if (url.endsWith("/pulls/7/reviews"))
+      return new Response(JSON.stringify({ id: 31 }), { status: reviewStatus });
     if (url.endsWith("/check-runs/11")) return response({ id: 11 });
     if (url.endsWith("/issues/comments/22")) return response({ id: 22 });
     throw new Error(`unexpected request: ${url}`);
@@ -677,4 +679,15 @@ test("a review with no findings still posts its verdict and never approves", asy
   assert.deepEqual(post.body.comments, []);
   assert.equal(post.body.body, "## PR Review\n\n**Verdict: no findings.**");
   assert.ok(!mock.calls.some(({ url }) => url.includes("/pulls/7/files")));
+});
+
+test("a rejected review leaves the previous status comment, so findings are never lost", async () => {
+  const mock = mockPublication("99:1", run.reviewedSha, [], 422);
+  await assert.rejects(
+    publishReview({ ...publishOptions, fetch: mock.fetch }),
+    /GitHub publication request failed: 422/,
+  );
+  const writes = mock.calls.filter(({ method }) => method !== "GET");
+  assert.ok(!writes.some(({ url }) => url.endsWith("/issues/comments/22")));
+  assert.equal(writes.at(-1).body.conclusion, "failure");
 });
