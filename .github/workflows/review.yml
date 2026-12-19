@@ -103,6 +103,7 @@ jobs:
       infisical-path: ${{ inputs.infisical-path }}
       app-id: ${{ inputs.app-id }}
       app-slug: ${{ inputs.app-slug }}
+      trusted-bots: ${{ inputs.trusted-bots }}
       config-path: ${{ inputs.config-path || (inputs.task == 'review' && '.github/pr-review.json' || '.github/pr-visuals.json') }}
       pull-number: ${{ fromJSON(needs.authorize.outputs.pull-number) }}
     secrets:
