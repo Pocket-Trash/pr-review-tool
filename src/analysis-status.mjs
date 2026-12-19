@@ -24,7 +24,7 @@ const conclusion = /timed out|ETIMEDOUT/i.test(rawDetail)
   : "failure";
 // The one reason safe to publish: it holds only a config path and a commit SHA.
 const missingConfig = rawDetail.match(
-  /^Error: (No [\w./-]+ on the base commit [0-9a-f]{40}\. Update this branch with main\.)$/m,
+  /^Error: (No [\w./-]+ on the base commit [0-9a-f]{40}\. Update this branch with its base branch, or check the config path\.)$/m,
 )?.[1];
 const detail = missingConfig
   ? missingConfig

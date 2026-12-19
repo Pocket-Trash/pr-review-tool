@@ -94,8 +94,23 @@ test("a missing config at the base commit names the path and the fix", async () 
           : { ok: true, json: async () => ({}) },
     ),
     {
-      message: `No .github/pr-review.json on the base commit ${baseSha}. Update this branch with main.`,
+      message: `No .github/pr-review.json on the base commit ${baseSha}. Update this branch with its base branch, or check the config path.`,
     },
+  );
+});
+
+test("other config lookup failures keep the generic API error", async () => {
+  await assert.rejects(
+    collectInternalReviewContext(
+      identity,
+      ".github/pr-review.json",
+      "token",
+      async (url) =>
+        url.includes("/contents/")
+          ? { ok: false, status: 403 }
+          : { ok: true, json: async () => ({}) },
+    ),
+    { message: "GitHub API request failed: 403" },
   );
 });
 

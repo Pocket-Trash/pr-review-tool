@@ -49,7 +49,7 @@ export async function collectInternalReviewContext(
       // The config is read from the base commit, so a branch made before it existed has none.
       if (error.status === 404)
         throw new Error(
-          `No ${configPath} on the base commit ${identity.baseSha}. Update this branch with main.`,
+          `No ${configPath} on the base commit ${identity.baseSha}. Update this branch with its base branch, or check the config path.`,
         );
       throw error;
     }),

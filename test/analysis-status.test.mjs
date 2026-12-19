@@ -62,7 +62,7 @@ test("a missing review config is the one failure reason that is published", asyn
     ]);
     return JSON.parse(await readFile(artifactPath, "utf8")).diagnostics;
   };
-  const missing = `No .github/pr-review.json on the base commit ${"a".repeat(40)}. Update this branch with main.`;
+  const missing = `No .github/pr-review.json on the base commit ${"a".repeat(40)}. Update this branch with its base branch, or check the config path.`;
   assert.deepEqual(
     await run(
       `file:///reviewer/src/intake.mjs:42\n\nError: ${missing}\n    at x\n`,
