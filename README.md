@@ -40,10 +40,17 @@ jobs:
       task: review
       config-path: .github/pr-review.json
       app-id: "<App ID>"
-      # plus the same Infisical inputs and secrets as visuals
+      app-slug: <App slug>
+      infisical-project-id: <project ID>
+      infisical-environment: prod
+      infisical-path: /
+    secrets:
+      INFISICAL_GITHUB_IDENTITY_ID: ${{ secrets.INFISICAL_REVIEW_IDENTITY_ID }}
+      INFISICAL_DOMAIN: ${{ secrets.INFISICAL_DOMAIN }}
+      INFISICAL_OIDC_AUDIENCE: ${{ secrets.INFISICAL_OIDC_AUDIENCE }}
 ```
 
-The review config sets `"provider": "claude"`, and the Infisical path must hold `CLAUDE_CODE_OAUTH_TOKEN`. Reviews run on internal PRs to `main` whose author and trigger have write access. A person with write access can comment `!pockettrash review` to run one again.
+The review config sets `"provider": "claude"`. The Infisical path must hold `CLAUDE_CODE_OAUTH_TOKEN` for Claude and `PR_REVIEW_APP_PRIVATE_KEY` for the App; without them the run fails before it posts anything. Reviews run on internal PRs to `main` whose author and trigger have write access. A person with write access can comment `!pockettrash review` to run one again.
 
 ## Published reviews
 
