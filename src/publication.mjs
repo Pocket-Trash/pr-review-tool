@@ -688,7 +688,8 @@ export async function publishReview({
       };
       let state = encodeReviewState(stateValue);
       // Past GitHub's body limit, list carried findings as a count, then shorten
-      // the saved titles, and last keep only the reviewed commit.
+      // the saved titles, and last keep only untitled P0 and P1 findings, so a
+      // later review still sees the blockers and does not approve.
       if (summary.length + state.length > 65_000) summary = summaryWith(true);
       if (summary.length + state.length > 65_000)
         state = encodeReviewState({
@@ -700,9 +701,10 @@ export async function publishReview({
         });
       if (summary.length + state.length > 65_000)
         state = encodeReviewState({
-          reviewedSha: expectedHeadSha,
-          runId: String(runId),
-          findings: [],
+          ...stateValue,
+          findings: stateValue.findings
+            .filter(({ severity }) => severity !== "P2")
+            .map((finding) => ({ ...finding, title: "" })),
         });
       // Like Pullfrog: approve when no P0 or P1 is open, otherwise comment. It
       // never requests changes, and a later COMMENT supersedes an earlier
