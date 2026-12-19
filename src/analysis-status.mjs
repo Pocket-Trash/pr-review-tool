@@ -22,8 +22,13 @@ try {
 const conclusion = /timed out|ETIMEDOUT/i.test(rawDetail)
   ? "timed_out"
   : "failure";
-const detail =
-  conclusion === "timed_out"
+// The one reason safe to publish: it holds only a config path and a commit SHA.
+const missingConfig = rawDetail.match(
+  /^Error: (No [\w./-]+ on the base commit [0-9a-f]{40}\. Update this branch with main\.)$/m,
+)?.[1];
+const detail = missingConfig
+  ? missingConfig
+  : conclusion === "timed_out"
     ? "Review analysis timed out. Inspect the protected workflow logs for details."
     : "Review analysis failed. Inspect the protected workflow logs for details.";
 await writeFile(
