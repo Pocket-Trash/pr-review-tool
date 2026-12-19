@@ -15,6 +15,12 @@ Claude reviews read the whole repository at the PR's head commit from one archiv
 
 Run `pnpm prompt:sync` every quarter, or when reviews disappoint. It prints what Pullfrog changed in its review prompts since that commit and changes no files. Port the useful parts by hand in a normal PR, then update the file's `Source commit`. Set `GITHUB_TOKEN` if GitHub rate-limits the request.
 
+## Published reviews
+
+A code review posts two things through the GitHub App. A pull request review holds the findings: P0 and P1 findings appear as inline comments on the lines they name. The review's summary opens with the verdict, then lists every P2 finding, plus any P0 or P1 finding with no line or a line outside the diff. The review is always a plain comment, so it never approves and never blocks a merge. The App's status comment keeps the overview, changed areas, coverage gaps and run details. It is updated only after the review posts, so a failed review leaves the last one in place. Each run posts a new review.
+
+Review text can't hold an image or a link: the tool breaks the markdown that would make one, so it shows as plain text. Bare URLs no longer link either. A rendered image or a clicked link could send repository code to another site.
+
 ## Trial runs
 
 `pnpm review:trial <config.json> <owner/repo> <pr-number> <out-dir>` runs CI's review entry point on one PR on your machine and posts nothing. The config comes from the local file instead of the base branch. Set `GITHUB_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`. Each PR's `review.md`, `summary.json` and `stderr.log` go in `<out-dir>`; keep that folder out of Git, because reviews can quote repository content. When a run is unavailable, `stderr.log` holds the cause; the "workflow logs" wording in its diagnostics comes from CI.
