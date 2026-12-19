@@ -574,21 +574,25 @@ export async function publishReview({
     // The App's last review, when Claude compared against it; otherwise Claude
     // never saw its findings and would report them again.
     let previous = null;
-    if (findings && comparison) {
-      const reviews = [];
+    let reviews = null;
+    const pullReviews = async () => {
+      if (reviews) return reviews;
+      const all = [];
       for (let page = 1; ; page += 1) {
         const batch = await request(
           `/repos/${owner}/${repo}/pulls/${pullNumber}/reviews?per_page=100&page=${page}`,
         );
-        reviews.push(...batch);
+        all.push(...batch);
         if (batch.length < 100) break;
       }
+      return (reviews = all);
+    };
+    if (findings && comparison)
       previous = latestReviewState(
-        reviews,
+        await pullReviews(),
         authenticatedAppSlug,
         String(runId),
       );
-    }
     const fixed = new Set(fixedFindings);
     const graphql = async (query, variables) => {
       const result = await request("/graphql", {
@@ -653,6 +657,7 @@ export async function publishReview({
           lines.set(file.filename, commentableLines(file.patch));
         if (batch.length < 100) break;
       }
+    let blocked = false;
     const inline = (findings || []).filter(
       ({ severity, path, line }) =>
         severity !== "P2" && lines.get(path)?.has(line),
@@ -707,10 +712,9 @@ export async function publishReview({
             .map((finding) => ({ ...finding, title: "" })),
         });
       // Like Pullfrog: approve when no P0 or P1 is open, otherwise comment. It
-      // never requests changes, and a later COMMENT supersedes an earlier
-      // approval. It goes first, so a failed review leaves the last status
-      // comment in place.
-      const blocked = [...findings, ...carried].some(
+      // never requests changes. It goes first, so a failed review leaves the
+      // last status comment in place.
+      blocked = [...findings, ...carried].some(
         ({ severity }) => severity !== "P2",
       );
       await request(`/repos/${owner}/${repo}/pulls/${pullNumber}/reviews`, {
@@ -745,6 +749,25 @@ export async function publishReview({
         method: "POST",
         body: JSON.stringify({ body: statusBody }),
       });
+    // A COMMENT review leaves an earlier approval standing, so a blocked review
+    // dismisses the App's own approvals. A failure fails the check.
+    if (blocked)
+      for (const { id, user, state } of await pullReviews())
+        if (
+          state === "APPROVED" &&
+          user?.type === "Bot" &&
+          user.login === `${authenticatedAppSlug}[bot]`
+        )
+          await request(
+            `/repos/${owner}/${repo}/pulls/${pullNumber}/reviews/${id}/dismissals`,
+            {
+              method: "PUT",
+              body: JSON.stringify({
+                message: `A later review of ${expectedHeadSha} found blocking findings.`,
+                event: "DISMISS",
+              }),
+            },
+          );
     for (const { id } of threads ? tidy : []) {
       const thread = threadOf(id);
       // Only an open thread of the App's own, with no reply from a person.

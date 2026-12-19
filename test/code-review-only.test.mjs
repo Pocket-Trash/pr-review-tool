@@ -261,6 +261,7 @@ function mockPublication(
         },
       });
     }
+    if (/\/pulls\/7\/reviews\/\d+\/dismissals$/.test(url)) return response({});
     if (/\/pulls\/7\/comments\/\d+\/replies$/.test(url))
       return response({ id: 1 });
     if (url.endsWith("/pulls/7/reviews"))
@@ -799,6 +800,43 @@ test("past every state limit, the saved state keeps the open blockers", async ()
     state.findings.map(({ severity, title }) => ({ severity, title })),
     [{ severity: "P1", title: "" }],
   );
+});
+
+test("a blocked review dismisses only the App's earlier approvals", async () => {
+  const reviews = [
+    {
+      id: 41,
+      state: "APPROVED",
+      user: { login: "pockettrash[bot]", type: "Bot" },
+    },
+    {
+      id: 42,
+      state: "COMMENTED",
+      user: { login: "pockettrash[bot]", type: "Bot" },
+    },
+    {
+      id: 43,
+      state: "APPROVED",
+      user: { login: "pullfrog[bot]", type: "Bot" },
+    },
+    { id: 44, state: "APPROVED", user: { login: "roy", type: "User" } },
+  ];
+  const publish = async (findings) => {
+    const mock = mockPublication("99:1", run.reviewedSha, [], 200, { reviews });
+    await publishReview({
+      ...publishOptions,
+      artifact: { ...artifact, review: { ...review, findings } },
+      fetch: mock.fetch,
+    });
+    return mock.calls.filter(({ method }) => method === "PUT");
+  };
+  const dismissals = await publish([finding("P1", "Blocker", "src/a.mjs")]);
+  assert.deepEqual(
+    dismissals.map(({ url }) => url.split("/pulls/7/")[1]),
+    ["reviews/41/dismissals"],
+  );
+  assert.equal(dismissals[0].body.event, "DISMISS");
+  assert.deepEqual(await publish([finding("P2", "Minor", "src/a.mjs")]), []);
 });
 
 test("a rejected review leaves the previous status comment, so findings are never lost", async () => {
