@@ -50,7 +50,7 @@ jobs:
       INFISICAL_OIDC_AUDIENCE: ${{ secrets.INFISICAL_OIDC_AUDIENCE }}
 ```
 
-The review config sets `"provider": "claude"`. The Infisical path must hold `CLAUDE_CODE_OAUTH_TOKEN` for Claude and `PR_REVIEW_APP_PRIVATE_KEY` for the App; without them the run fails before it posts anything. Reviews run on internal PRs to `main` whose author and trigger have write access. A person with write access can comment `!pockettrash review` to run one again.
+The review config sets `"provider": "claude"`. The Infisical path must hold `CLAUDE_CODE_OAUTH_TOKEN` for Claude and `PR_REVIEW_APP_PRIVATE_KEY` for the App; without the App key the run fails before it posts anything, and without the Claude token it posts a failed check. Reviews run on internal PRs to `main` whose author and trigger have write access. A person with write access can comment `!pockettrash review` to run one again.
 
 ## Published reviews
 
