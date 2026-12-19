@@ -704,13 +704,18 @@ export async function publishReview({
           runId: String(runId),
           findings: [],
         });
-      // An advisory COMMENT review: it never approves or requests changes. It goes
-      // first, so a failed review leaves the last status comment in place.
+      // Like Pullfrog: approve when no P0 or P1 is open, otherwise comment. It
+      // never requests changes, and a later COMMENT supersedes an earlier
+      // approval. It goes first, so a failed review leaves the last status
+      // comment in place.
+      const blocked = [...findings, ...carried].some(
+        ({ severity }) => severity !== "P2",
+      );
       await request(`/repos/${owner}/${repo}/pulls/${pullNumber}/reviews`, {
         method: "POST",
         body: JSON.stringify({
           commit_id: expectedHeadSha,
-          event: "COMMENT",
+          event: blocked ? "COMMENT" : "APPROVE",
           body: `${summary}\n\n${state}`,
           comments: inline.map((finding) => ({
             path: finding.path,

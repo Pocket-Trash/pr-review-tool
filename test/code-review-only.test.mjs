@@ -706,11 +706,11 @@ test("P0 and P1 findings go inline; a bad or missing line and every P2 go to a s
   assert.doesNotMatch(comment.body.body, /Inline bug|Removed line|Minor note/);
 });
 
-test("a review with no findings still posts its verdict and never approves", async () => {
+test("a review with no findings posts its verdict and approves", async () => {
   const mock = mockPublication();
   await publishReview({ ...publishOptions, fetch: mock.fetch });
   const post = mock.calls.find(({ url }) => url.endsWith("/pulls/7/reviews"));
-  assert.equal(post.body.event, "COMMENT");
+  assert.equal(post.body.event, "APPROVE");
   assert.deepEqual(post.body.comments, []);
   assert.ok(
     post.body.body.startsWith(
@@ -720,7 +720,7 @@ test("a review with no findings still posts its verdict and never approves", asy
   assert.ok(!mock.calls.some(({ url }) => url.includes("/pulls/7/files")));
 });
 
-test("a review with only P2 findings says nothing blocks", async () => {
+test("a review with only P2 findings says nothing blocks and approves", async () => {
   const mock = mockPublication();
   await publishReview({
     ...publishOptions,
@@ -737,6 +737,7 @@ test("a review with only P2 findings says nothing blocks", async () => {
     fetch: mock.fetch,
   });
   const post = mock.calls.find(({ url }) => url.endsWith("/pulls/7/reviews"));
+  assert.equal(post.body.event, "APPROVE");
   assert.ok(
     post.body.body.startsWith(
       "## PR Review\n\n> ℹ️ No blocking issues — 2 non-blocking findings (2 P2).",
@@ -839,6 +840,8 @@ test("a re-review carries open findings forward and tidies only untouched fixed 
       ({ url, method }) =>
         url.endsWith("/pulls/7/reviews") && method === "POST",
     );
+    // A carried P1 still blocks, though this run found nothing new.
+    assert.equal(post.body.event, "COMMENT");
     assert.match(
       post.body.body,
       /^## PR Review\n\n> \[!IMPORTANT\]\n> 1 blocking finding and 1 non-blocking finding \(1 P1, 1 P2\)\./,
