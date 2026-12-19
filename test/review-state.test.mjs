@@ -44,6 +44,14 @@ test("only the App's own latest review state counts", () => {
     newer,
   );
   assert.equal(latestReviewState([review("x", body)], "pockettrash"), null);
+  const twice = { ...state, findings: [state.findings[0], state.findings[0]] };
+  assert.equal(
+    latestReviewState(
+      [review("pockettrash[bot]", encodeReviewState(twice))],
+      "pockettrash",
+    ),
+    null,
+  );
   assert.equal(
     latestReviewState(
       [review("pockettrash[bot]", "<!-- pockettrash:review-state !!! -->")],
@@ -127,6 +135,17 @@ test("a re-review gets the delta and the open findings, or says it reviews the w
       diff: async () => assert.fail("no baseline, no diff"),
     });
     assert.deepEqual(first, { comparison: null, prompt: "" });
+
+    // A failed lookup is a first review, not a failed one.
+    const unknown = await prepareReReview({
+      identity,
+      token: "t",
+      appSlug: "pockettrash",
+      workspace,
+      fetch: async () => new Response(null, { status: 502 }),
+      diff: async () => assert.fail("no baseline, no diff"),
+    });
+    assert.deepEqual(unknown, { comparison: null, prompt: "" });
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

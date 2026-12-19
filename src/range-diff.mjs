@@ -54,7 +54,8 @@ export async function incrementalDiff({
   // Config through the environment: out of argv and out of any file the repo controls.
   const config = [
     ["core.hooksPath", "/dev/null"],
-    ["protocol.file.allow", "always"],
+    // Tests serve a local repository; CI only fetches from GitHub.
+    ...(url.startsWith("file://") ? [["protocol.file.allow", "always"]] : []),
     ...(token
       ? [
           [

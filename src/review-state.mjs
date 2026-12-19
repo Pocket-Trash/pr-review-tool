@@ -33,7 +33,9 @@ function decode(body) {
           typeof finding.file === "string" &&
           (finding.line === undefined || Number.isInteger(finding.line)) &&
           typeof finding.inline === "boolean",
-      );
+      ) &&
+      new Set(state.findings.map(({ id }) => id)).size ===
+        state.findings.length;
     return valid ? state : null;
   } catch {
     return null;
@@ -81,10 +83,17 @@ export async function prepareReReview({
   fetch = globalThis.fetch,
   diff = incrementalDiff,
 }) {
-  const previous = latestReviewState(
-    await listReviews(identity.repository, identity.pullNumber, token, fetch),
-    appSlug,
-  );
+  let previous;
+  try {
+    previous = latestReviewState(
+      await listReviews(identity.repository, identity.pullNumber, token, fetch),
+      appSlug,
+    );
+  } catch {
+    // Without the last review this is a first review; publication still carries
+    // its open findings forward.
+    previous = null;
+  }
   if (!previous) return { comparison: null, prompt: "" };
   const baseline = previous.reviewedSha;
   let result = { status: "unchanged" };
@@ -126,7 +135,7 @@ export async function prepareReReview({
     await writeFile(join(workspace, "incremental.diff"), `${result.diff}\n`);
   const scope = {
     incremental:
-      "`incremental.diff` holds what changed since then, with rebases left out: `+` and `-` mean changed between the two versions. Focus on those changes, and read the rest of the PR when they need it.",
+      "`incremental.diff` holds what changed since then, with rebases left out. A line starting with `+` is in the PR's diff now but wasn't then, and `-` the other way round, so `+` can mark a line the PR now removes: read the file under `repo/` for its current content. Focus on those changes, and read the rest of the PR when they need it.",
     unchanged:
       "The PR's changes are the same as at that review, apart from any rebase.",
     full: "Comparing the two versions failed, so review the whole PR.",

@@ -8,7 +8,11 @@ import { gitArchive } from "./helpers/git-archive.mjs";
 import { validateCodeReview, renderReview } from "../src/review.mjs";
 import { runRestrictedReview, usageFromEvents } from "../src/opencode.mjs";
 import { artifactByteLimit, buildArtifact } from "../src/intake.mjs";
-import { encodeReviewState, findingMarker } from "../src/review-state.mjs";
+import {
+  encodeReviewState,
+  findingMarker,
+  latestReviewState,
+} from "../src/review-state.mjs";
 import {
   preparePublication,
   publishReview,
@@ -236,6 +240,8 @@ function mockPublication(
       return response(github.reviews ?? []);
     if (url.endsWith("/graphql")) {
       const { query } = JSON.parse(options.body);
+      if (github.threadsError)
+        return response({ errors: [{ type: "RATE_LIMITED", message: "x" }] });
       if (query.includes("resolveReviewThread"))
         return response(
           github.resolveError
@@ -778,7 +784,7 @@ test("a re-review carries open findings forward and tidies only untouched fixed 
     [
       true,
       { baseline, status: "full", reason: "fetch failed" },
-      /Comparing with the last review \(a{40}\) failed, so this review covers the whole PR/,
+      /Comparing with the last review \(a{40}\) failed \(fetch failed\), so this review covers the whole PR/,
     ],
   ]) {
     const mock = mockPublication("99:1", run.reviewedSha, [], 200, {
@@ -817,6 +823,15 @@ test("a re-review carries open findings forward and tidies only untouched fixed 
       /Still open from earlier reviews[\s\S]*P1: Old bug[\s\S]*P2: Old minor/,
     );
     assert.doesNotMatch(post.body.body, /Fixed bug|Fixed minor|Discussed bug/);
+    // The status comment agrees with the review.
+    const status = mock.calls.find(
+      ({ url, method }) =>
+        url.endsWith("/issues/comments/22") && method === "PATCH",
+    );
+    assert.match(
+      status.body.body,
+      /Verdict: changes recommended\*\* \(1 P1, 1 P2\)/,
+    );
     const graphql = mock.calls.filter(({ url }) => url.endsWith("/graphql"));
     const resolves = graphql.filter(({ body }) =>
       body.query.includes("resolveReviewThread"),
@@ -835,4 +850,87 @@ test("a re-review carries open findings forward and tidies only untouched fixed 
       resolveError ? [["900", `Fixed in ${run.reviewedSha}.`]] : [],
     );
   }
+});
+
+test("a same-commit re-review gives new findings their own ids", async () => {
+  const state = {
+    reviewedSha: run.reviewedSha,
+    findings: [
+      { id: "99.1-0", severity: "P2", title: "Old", file: "a", inline: false },
+    ],
+  };
+  const mock = mockPublication("99:1", run.reviewedSha, [], 200, {
+    reviews: [
+      {
+        user: { login: "pockettrash[bot]", type: "Bot" },
+        body: encodeReviewState(state),
+      },
+    ],
+  });
+  await publishReview({
+    ...publishOptions,
+    artifact: {
+      ...artifact,
+      comparison: { baseline: run.reviewedSha, status: "unchanged" },
+      review: { ...review, findings: [finding("P2", "New", "src/a.mjs")] },
+    },
+    fetch: mock.fetch,
+  });
+  const post = mock.calls.find(
+    ({ url, method }) => url.endsWith("/pulls/7/reviews") && method === "POST",
+  );
+  const next = latestReviewState(
+    [
+      {
+        user: { login: "pockettrash[bot]", type: "Bot" },
+        body: post.body.body,
+      },
+    ],
+    "pockettrash",
+  );
+  assert.deepEqual(
+    next.findings.map(({ id, title }) => [id, title]),
+    [
+      ["100.2-0", "New"],
+      ["99.1-0", "Old"],
+    ],
+  );
+});
+
+test("a failed thread tidy-up still completes the publication", async () => {
+  const state = {
+    reviewedSha: "a".repeat(40),
+    findings: [
+      {
+        id: "99.1-0",
+        severity: "P1",
+        title: "Bug",
+        file: "a",
+        line: 1,
+        inline: true,
+      },
+    ],
+  };
+  const mock = mockPublication("99:1", run.reviewedSha, [], 200, {
+    reviews: [
+      {
+        user: { login: "pockettrash[bot]", type: "Bot" },
+        body: encodeReviewState(state),
+      },
+    ],
+    threadsError: true,
+  });
+  const result = await publishReview({
+    ...publishOptions,
+    artifact: {
+      ...artifact,
+      comparison: { baseline: "a".repeat(40), status: "incremental" },
+      review: { ...review, fixedFindings: ["99.1-0"] },
+    },
+    fetch: mock.fetch,
+  });
+  assert.equal(result.conclusion, "success");
+  const check = mock.calls.at(-1).body;
+  assert.equal(check.conclusion, "success");
+  assert.match(check.output.summary, /fixed threads could not be closed/);
 });

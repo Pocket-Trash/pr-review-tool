@@ -113,18 +113,23 @@ const bySeverity = (a, b) => a.severity.localeCompare(b.severity);
 
 function scope(comparison) {
   if (!comparison) return "";
-  const { baseline, status } = comparison;
+  const { baseline, status, reason } = comparison;
   return {
     incremental: `This review covers the changes since ${baseline}.`,
     unchanged: `Nothing changed since the last review of ${baseline}, apart from any rebase.`,
-    full: `Comparing with the last review (${baseline}) failed, so this review covers the whole PR.`,
+    full: `Comparing with the last review (${baseline}) failed${reason ? ` (${reason})` : ""}, so this review covers the whole PR.`,
   }[status];
+}
+
+function statusFindings(findings) {
+  return `${verdict(findings)}${findings.length ? "\n\nThe findings are in this pull request's review." : ""}`;
 }
 
 function reviewSummary({
   findings,
   listed,
   carried = [],
+  carriedCount = false,
   comparison,
   reviewedSha,
 }) {
@@ -134,6 +139,10 @@ function reviewSummary({
     scope(comparison),
     ...listed.map(renderFinding),
     carried.length &&
+      carriedCount &&
+      `### Still open from earlier reviews\n\n${carried.length} findings from earlier reviews are still open.`,
+    carried.length &&
+      !carriedCount &&
       `### Still open from earlier reviews\n\n${[...carried]
         .sort(bySeverity)
         .map(
@@ -154,7 +163,13 @@ function validComparison(comparison) {
     !["incremental", "unchanged", "full"].includes(comparison.status)
   )
     throw new TypeError("artifact comparison is invalid");
-  return { baseline: comparison.baseline, status: comparison.status };
+  return {
+    baseline: comparison.baseline,
+    status: comparison.status,
+    ...(typeof comparison.reason === "string" && comparison.reason
+      ? { reason: sanitizePublishedText(comparison.reason.slice(0, 300)) }
+      : {}),
+  };
 }
 
 const THREADS = `query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
@@ -307,7 +322,8 @@ export async function preparePublication(artifact, fallback = {}) {
       // The review posts the findings; path keeps the raw file name to match the diff.
       findings = review.findings.map((finding, index) => ({
         ...finding,
-        id: `${run.reviewedSha.slice(0, 7)}-${index}`,
+        // Unique across runs, so a second review of one commit reuses no id.
+        id: `${run.runId}.${fallback.runAttempt ?? "1"}-${index}`,
         path: artifact.review.findings[index].file,
       }));
       fixedFindings = artifact.review.fixedFindings ?? [];
@@ -323,9 +339,7 @@ export async function preparePublication(artifact, fallback = {}) {
       },
       {
         evidenceUrl: fallback.runUrl,
-        findingsText:
-          findings &&
-          `${verdict(findings)}${findings.length ? "\n\nThe findings are in this pull request's review." : ""}`,
+        findingsText: findings && statusFindings(findings),
       },
     );
   } else {
@@ -368,7 +382,14 @@ export async function preparePublication(artifact, fallback = {}) {
   return {
     body,
     conclusion,
-    ...(findings ? { findings, fixedFindings, comparison } : {}),
+    ...(findings
+      ? {
+          findings,
+          fixedFindings,
+          comparison,
+          statusFindings: statusFindings(findings),
+        }
+      : {}),
   };
 }
 
@@ -523,9 +544,10 @@ export async function publishReview({
 
   try {
     const { findings, fixedFindings = [], comparison } = publication;
-    // The App's last review, if this run compared against it.
+    // The App's last review: its open findings carry forward even when this run
+    // couldn't compare against it.
     let previous = null;
-    if (findings && comparison) {
+    if (findings) {
       const reviews = [];
       for (let page = 1; ; page += 1) {
         const batch = await request(
@@ -535,7 +557,6 @@ export async function publishReview({
         if (batch.length < 100) break;
       }
       previous = latestReviewState(reviews, authenticatedAppSlug);
-      if (previous?.reviewedSha !== comparison.baseline) previous = null;
     }
     const fixed = new Set(fixedFindings);
     const carried = previous?.findings.filter(({ id }) => !fixed.has(id)) ?? [];
@@ -554,16 +575,19 @@ export async function publishReview({
         severity !== "P2" && lines.get(path)?.has(line),
     );
     if (findings) {
-      const summary = reviewSummary({
-        findings,
-        listed: findings
-          .filter((finding) => !inline.includes(finding))
-          .sort(bySeverity),
-        carried,
-        comparison,
-        reviewedSha: expectedHeadSha,
-      });
-      const state = encodeReviewState({
+      const summaryWith = (carriedCount) =>
+        reviewSummary({
+          findings,
+          listed: findings
+            .filter((finding) => !inline.includes(finding))
+            .sort(bySeverity),
+          carried,
+          carriedCount,
+          comparison,
+          reviewedSha: expectedHeadSha,
+        });
+      let summary = summaryWith(false);
+      let state = encodeReviewState({
         reviewedSha: expectedHeadSha,
         findings: [
           ...findings.map(({ id, severity, title, file, line }, index) => ({
@@ -577,6 +601,14 @@ export async function publishReview({
           ...carried,
         ],
       });
+      // Past GitHub's body limit, list carried findings as a count, then keep
+      // only the reviewed commit, so the next review still compares against it.
+      if (summary.length + state.length > 65_000) summary = summaryWith(true);
+      if (summary.length + state.length > 65_000)
+        state = encodeReviewState({
+          reviewedSha: expectedHeadSha,
+          findings: [],
+        });
       // An advisory COMMENT review: it never approves or requests changes. It goes
       // first, so a failed review leaves the last status comment in place.
       await request(`/repos/${owner}/${repo}/pulls/${pullNumber}/reviews`, {
@@ -584,11 +616,7 @@ export async function publishReview({
         body: JSON.stringify({
           commit_id: expectedHeadSha,
           event: "COMMENT",
-          // Past GitHub's body limit the state is left out; the next review is a full one.
-          body:
-            summary.length + state.length < 65_000
-              ? `${summary}\n\n${state}`
-              : summary,
+          body: `${summary}\n\n${state}`,
           comments: inline.map((finding) => ({
             path: finding.path,
             line: finding.line,
@@ -598,20 +626,34 @@ export async function publishReview({
         }),
       });
     }
+    // The status verdict counts carried findings too, like the review's.
+    const statusBody = findings
+      ? publication.body.replace(publication.statusFindings, () =>
+          statusFindings([...findings, ...carried]),
+        )
+      : publication.body;
     if (existingComment)
       await request(
         `/repos/${owner}/${repo}/issues/comments/${existingComment.id}`,
-        { method: "PATCH", body: JSON.stringify({ body: publication.body }) },
+        { method: "PATCH", body: JSON.stringify({ body: statusBody }) },
       );
     else
       await request(`/repos/${owner}/${repo}/issues/${pullNumber}/comments`, {
         method: "POST",
-        body: JSON.stringify({ body: publication.body }),
+        body: JSON.stringify({ body: statusBody }),
       });
     const tidy =
       previous?.findings.filter(({ id, inline }) => inline && fixed.has(id)) ??
       [];
-    if (tidy.length) {
+    let tidyError;
+    // Best effort: the review is already posted, so a failure here is only noted.
+    if (tidy.length)
+      try {
+        await tidyThreads();
+      } catch (error) {
+        tidyError = error;
+      }
+    async function tidyThreads() {
       const graphql = async (query, variables) => {
         const result = await request("/graphql", {
           method: "POST",
@@ -673,7 +715,7 @@ export async function publishReview({
         completed_at: new Date().toISOString(),
         output: {
           title: `${checkName}: ${publication.conclusion}`,
-          summary: `${findings ? "The review and its status comment were posted" : "The persistent review comment was updated"} for ${expectedHeadSha}.`,
+          summary: `${findings ? "The review and its status comment were posted" : "The persistent review comment was updated"} for ${expectedHeadSha}.${tidyError ? ` Some fixed threads could not be closed: ${sanitizePublishedText(tidyError.message)}` : ""}`,
         },
       }),
     });
