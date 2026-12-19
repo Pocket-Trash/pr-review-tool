@@ -297,6 +297,8 @@ try {
         identity,
         token: process.env.GITHUB_TOKEN,
         appSlug: process.env.REVIEW_APP_SLUG,
+        // The same run id publication skips, so both jobs use one state.
+        runId: process.env.GITHUB_RUN_ID,
         workspace,
       });
   }

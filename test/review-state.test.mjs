@@ -148,6 +148,24 @@ test("a re-review gets the delta and the open findings, or says it reviews the w
 
     assert.deepEqual(first, { comparison: null, prompt: "" });
 
+    // A re-run skips the state its own earlier attempt posted, like publication.
+    const rerun = await prepareReReview({
+      identity,
+      token: "t",
+      appSlug: "pockettrash",
+      runId: "100",
+      workspace,
+      fetch: async () =>
+        Response.json([
+          review(
+            "pockettrash[bot]",
+            encodeReviewState({ ...state, runId: "100" }),
+          ),
+        ]),
+      diff: async () => assert.fail("own state, no diff"),
+    });
+    assert.deepEqual(rerun, { comparison: null, prompt: "" });
+
     // A failed lookup is a first review, not a failed one.
     const unknown = await prepareReReview({
       identity,

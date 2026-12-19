@@ -88,6 +88,7 @@ export async function prepareReReview({
   identity,
   token,
   appSlug,
+  runId,
   workspace,
   fetch = globalThis.fetch,
   diff = incrementalDiff,
@@ -97,6 +98,7 @@ export async function prepareReReview({
     previous = latestReviewState(
       await listReviews(identity.repository, identity.pullNumber, token, fetch),
       appSlug,
+      runId,
     );
   } catch {
     // Without the last review this is a first review, and nothing carries forward.
