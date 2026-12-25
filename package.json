@@ -33,7 +33,7 @@
   },
   "dependencies": {
     "@babel/parser": "7.29.9",
-    "jsdom": "26.1.0",
+    "jsdom": "31.3.0",
     "mermaid": "12.2.0"
   },
   "packageManager": "pnpm@12.25.1",

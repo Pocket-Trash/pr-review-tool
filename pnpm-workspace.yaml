@@ -1,4 +1,4 @@
-minimumReleaseAge: 10080
+minimumReleaseAge: 2880
 minimumReleaseAgeIgnoreMissingTime: false
 minimumReleaseAgeStrict: true
 minimumReleaseAgeExclude:
